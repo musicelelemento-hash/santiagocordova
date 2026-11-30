@@ -1389,7 +1389,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigate }) => {
                                     className="p-4 bg-[#020b14] hover:bg-white/5 border border-white/10 rounded-2xl text-xs font-bold text-white flex items-center justify-center gap-2 transition-all cursor-pointer text-center"
                                 >
                                     <Download size={16} className="text-[#00A896] shrink-0" />
-                                    <span>RESPALDO JSON (TODO)</span>
+                                    <span>RESPALDO JSON</span>
                                 </button>
 
                                 <button 
