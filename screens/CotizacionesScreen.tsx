@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-    FileSpreadsheet, Plus, Search, Download, Printer, CheckCircle, 
-    XCircle, Clock, Send, FileText, ArrowRight, Trash2, Edit3, Copy, 
-    ExternalLink, DollarSign, Calculator, RefreshCw, Zap, Shield, UserCheck
+import {
+    FileSpreadsheet, Plus, Search, Printer, Trash2, Zap
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { Client } from '../types';
@@ -53,7 +51,6 @@ export const CotizacionesScreen: React.FC<CotizacionesScreenProps> = ({ navigate
     const [searchTerm, setSearchTerm] = useState('');
     const [filterEstado, setFilterEstado] = useState<string>('todos');
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [selectedCotizacion, setSelectedCotizacion] = useState<Cotizacion | null>(null);
 
     // Form States
     const [selectedClientId, setSelectedClientId] = useState<string>('');
@@ -190,7 +187,6 @@ export const CotizacionesScreen: React.FC<CotizacionesScreenProps> = ({ navigate
 
     // Convertir a Factura SRI
     const handleConvertToInvoice = (cot: Cotizacion) => {
-        const firstItem = cot.items[0];
         const desc = cot.items.map(i => `${i.descripcion} (x${i.cantidad})`).join(' + ');
         navigate('sri_facturacion', {
             clientId: cot.clienteId,
@@ -461,7 +457,7 @@ export const CotizacionesScreen: React.FC<CotizacionesScreenProps> = ({ navigate
 
             {/* ── MODAL NUEVA COTIZACIÓN ── */}
             {isCreateModalOpen && (
-                <Modal isOpen={true} onClose={() => setIsCreateModalOpen(null as any)} title="📝 Nueva Cotización Proforma" size="lg">
+                <Modal isOpen={true} onClose={() => setIsCreateModalOpen(false)} title="📝 Nueva Cotización Proforma" size="lg">
                     <div className="space-y-6 p-4 text-on-surface">
                         {/* Selector de Cliente Existente */}
                         <div className="space-y-2">
