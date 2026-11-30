@@ -1,9 +1,8 @@
 
 import React, { useState } from 'react';
-import { 
-  History, Search, Filter, Trash2, 
-  Download, Activity, AlertCircle, Info, 
-  AlertTriangle, Shield, Terminal, Zap
+import {
+  History, Search, Filter,
+  Download, Activity, Shield, Terminal, Zap
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { AuditLog } from '../types';
