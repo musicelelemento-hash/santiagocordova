@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import {
     ShoppingBag, Plus, Trash2, Edit3, Save, Check, CheckCircle,
-    ExternalLink, Eye, EyeOff, Send, Zap, Mail, DollarSign,
-    AlertCircle, Sparkles, Laptop, Key, FileText, RefreshCw,
-    Lock, ShieldCheck, X, ChevronRight, Layers, ArrowUpRight
+    ExternalLink, Eye, EyeOff, Send, Mail, DollarSign,
+    AlertCircle, Sparkles, Key, FileText, RefreshCw,
+    X, Layers
 } from 'lucide-react';
 import { SystemComboConfig, SystemSettings } from '../../types';
 import { sendResendEmail } from '../../services/resendEmailService';

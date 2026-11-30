@@ -1,8 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
-    X, User, Search, ShoppingBag, Plus, Check, Laptop,
-    Sparkles, Key, DollarSign, Calendar, Layers, Shield,
-    UserCheck, FileText, ArrowRight, ExternalLink
+    Search, ShoppingBag, Plus, Check, UserCheck
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Client, BillingPlan, TaxRegime } from '../../types';

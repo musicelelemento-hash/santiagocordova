@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { 
-    X, ShoppingBag, Globe, Key, Eye, EyeOff, Copy, Check, 
-    Save, Shield, Laptop, DollarSign, Calendar, FileText, 
-    Layers, Sparkles, ExternalLink, HelpCircle
+import {
+    X, ShoppingBag, Globe, Key, Eye, EyeOff, Copy, Check,
+    Save, DollarSign, ExternalLink
 } from 'lucide-react';
 import { Client, BillingPlan, BillingPlanType } from '../../types';
 import { useToast } from '../../context/ToastContext';

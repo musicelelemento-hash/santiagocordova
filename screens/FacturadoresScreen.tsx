@@ -1,13 +1,13 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import {
-    ShoppingBag, PhoneCall, AlertTriangle, CheckCircle2, ArrowRight,
-    Search, FileText, Check, Copy, ExternalLink, Download, Eye, EyeOff,
-    Globe, RefreshCw, UploadCloud, UserCheck, ShieldCheck, Laptop, Lock, Info,
-    FolderDown, ClipboardCopy, Key, Shield, Plus, FileCode, Upload, User,
+    ShoppingBag, PhoneCall, AlertTriangle, CheckCircle2,
+    Search, FileText, Copy, Download, Eye, EyeOff,
+    UploadCloud, ShieldCheck,
+    ClipboardCopy, Key, Plus, User,
     AlertOctagon, X, Sliders, Layers, BarChart3,
-    TrendingUp, Mail, Send, Sparkles, Filter, ChevronLeft, ChevronRight,
-    Calendar, DollarSign, Award, ArrowUpRight, Clock, HelpCircle, Briefcase,
+    Mail, Sparkles,
+    Calendar, DollarSign, ArrowUpRight, Clock,
     Landmark, BookOpen, Zap, PieChart, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { format, subMonths, addMonths, parseISO } from 'date-fns';

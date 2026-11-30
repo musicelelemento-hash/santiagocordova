@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo } from 'react';
 import {
-    UploadCloud, KeyRound, CheckCircle2, AlertTriangle, Lock, Unlock,
-    FileKey, Trash2, Check, RefreshCw, UserCheck, UserPlus, HelpCircle, Sparkles, Lightbulb, Search, ShieldCheck, Archive, ArrowUpRight, CopyCheck, AlertCircle, Laptop, Shield
+    UploadCloud, CheckCircle2, AlertTriangle, Lock, Unlock,
+    FileKey, Trash2, Check, RefreshCw, UserCheck, UserPlus, Sparkles, Search, ShieldCheck, Archive, ArrowUpRight, CopyCheck, AlertCircle, Laptop, Shield
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
