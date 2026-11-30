@@ -5,7 +5,7 @@ import {
     Search, FileText, Check, Copy, ExternalLink, Download, Eye, EyeOff,
     Globe, RefreshCw, UploadCloud, UserCheck, ShieldCheck, Laptop, Lock, Info,
     FolderDown, ClipboardCopy, Key, Shield, Plus, FileCode, Upload, User,
-    Trash2, CheckSquare, Square, AlertOctagon, X, Sliders, Layers, BarChart3,
+    AlertOctagon, X, Sliders, Layers, BarChart3,
     TrendingUp, Mail, Send, Sparkles, Filter, ChevronLeft, ChevronRight,
     Calendar, DollarSign, Award, ArrowUpRight, Clock, HelpCircle, Briefcase,
     Landmark, BookOpen, Zap, PieChart, ChevronDown, ChevronUp
@@ -46,7 +46,7 @@ interface FacturadoresScreenProps {
 }
 
 type ViewMode = 'filling_center' | 'software_admin' | 'kyc_renewals' | 'analytics';
-type LayoutMode = 'cards' | 'table' | 'kanban';
+type LayoutMode = 'cards' | 'table';
 type FilterStatus = 
     | 'todos' 
     | 'talonario' 
@@ -343,12 +343,6 @@ export const FacturadoresScreen: React.FC<FacturadoresScreenProps> = ({ navigate
     const [vaultUploadTarget, setVaultUploadTarget] = useState<'idCardFront' | 'idCardBack' | 'idCardSelfie' | 'rucPdf' | 'signatureFile' | 'ecuafactSignedRequest' | 'vault'>('vault');
     const [isUploadingVault, setIsUploadingVault] = useState(false);
     const [pendingSignatureNudge, setPendingSignatureNudge] = useState<Client | null>(null);
-
-    // ── Estados de Depuración & Selección Múltiple ──
-    const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
-    const [depurationTargetClient, setDepurationTargetClient] = useState<Client | null>(null);
-    const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
-    const [bulkConfirmText, setBulkConfirmText] = useState('');
 
     const [facturadorClients, setFacturadorClients] = useState<Client[]>([]);
     const [totalCount, setTotalCount] = useState(0);
@@ -716,32 +710,6 @@ RUC: ${client.ruc}
         const file = event.target.files?.[0];
         if (!file) return;
         onDrop([file]);
-    };
-
-    // ── MÉTODOS DE DEPURACIÓN SEGURA ──
-    const handleToggleSelectAll = () => {
-        if (selectedClientIds.length === displayClients.length) {
-            setSelectedClientIds([]);
-        } else {
-            setSelectedClientIds(displayClients.map(c => c.id));
-        }
-    };
-
-    const handleToggleSelectClient = (clientId: string) => {
-        setSelectedClientIds(prev => 
-            prev.includes(clientId) ? prev.filter(id => id !== clientId) : [...prev, clientId]
-        );
-    };
-
-    const handleUnlinkPlan = async (client: Client) => {
-        await updateClient(client.id, {
-            billingPlan: undefined,
-            facturadorConfig: undefined,
-            clientType: undefined,
-            requiresDeclarations: true
-        });
-        toast.success(`Plan desvinculado de ${client.name}. El cliente permanece en tu Directorio Contable.`);
-        setDepurationTargetClient(null);
     };
 
     const formatPeriodMonth = (periodStr: string) => {
@@ -1734,18 +1702,6 @@ RUC: ${client.ruc}
                                 <table className="w-full text-left border-collapse text-xs">
                                     <thead>
                                         <tr className="border-b border-foreground/10 bg-surface-lowest text-[10px] font-bold uppercase tracking-wider text-on-surface-variant font-mono">
-                                            <th className="py-4 px-4 w-10 text-center">
-                                                <button
-                                                    onClick={handleToggleSelectAll}
-                                                    className="p-1 hover:text-tertiary text-on-surface-variant cursor-pointer"
-                                                >
-                                                    {displayClients.length > 0 && selectedClientIds.length === displayClients.length ? (
-                                                        <CheckSquare size={16} className="text-tertiary" />
-                                                    ) : (
-                                                        <Square size={16} />
-                                                    )}
-                                                </button>
-                                            </th>
                                             <th className="py-4 px-5">Cliente & RUC</th>
                                             <th className="py-4 px-5">Facturador & Vigencia</th>
                                             <th className="py-4 px-5">Saldo Comprobantes</th>
@@ -1757,21 +1713,12 @@ RUC: ${client.ruc}
                                     <tbody className="divide-y divide-foreground/5 font-mono">
                                         {displayClients.map(client => {
                                             const plan = client.billingPlan || client.facturadorConfig || {};
-                                            const isSelected = selectedClientIds.includes(client.id);
                                             const totalDocs = plan.documentCount ?? 100;
                                             const usedDocs = plan.documentsUsed ?? 0;
                                             const remaining = plan.planType === 'sri_gratuito' ? 999999 : (totalDocs - usedDocs);
 
                                             return (
-                                                <tr key={client.id} className={`hover:bg-foreground/[0.02] transition-colors ${isSelected ? 'bg-tertiary/10' : ''}`}>
-                                                    <td className="py-4 px-4 text-center">
-                                                        <button
-                                                            onClick={() => handleToggleSelectClient(client.id)}
-                                                            className="p-1 hover:text-tertiary text-on-surface-variant cursor-pointer"
-                                                        >
-                                                            {isSelected ? <CheckSquare size={16} className="text-tertiary" /> : <Square size={16} />}
-                                                        </button>
-                                                    </td>
+                                                <tr key={client.id} className="hover:bg-foreground/[0.02] transition-colors">
                                                     <td className="py-4 px-5">
                                                         <div className="font-bold text-on-surface uppercase text-xs">{client.tradeName || client.name}</div>
                                                         <div className="flex items-center gap-2 mt-0.5 text-[10px]">
