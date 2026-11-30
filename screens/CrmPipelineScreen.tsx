@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-    Kanban, Plus, Search, Phone, MessageSquare, DollarSign, 
-    ArrowRight, CheckCircle2, XCircle, Clock, UserPlus, Filter, 
-    FileText, Zap, ChevronRight, UserCheck, ShieldCheck, Trash2
+import {
+    Kanban, Plus, Search, Phone, UserCheck
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { Client } from '../types';
@@ -42,7 +40,6 @@ export const CrmPipelineScreen: React.FC<CrmPipelineScreenProps> = ({ navigate }
     const [leads, setLeads] = useState<CrmLead[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [selectedLeadForDetail, setSelectedLeadForDetail] = useState<CrmLead | null>(null);
 
     // Form States para nuevo Lead
     const [nombreForm, setNombreForm] = useState('');
