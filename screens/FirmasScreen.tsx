@@ -285,6 +285,239 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
         return isNaN(d.getTime()) ? date : format(d, "d MMM yyyy", { locale: es });
     };
 
+    // Lista de clientes con firma, en los dos modos de vista (lineal/tarjetas).
+    // La usan las pestañas "Clientes Activos", "Con RUC" y "Solo Firma": las
+    // tres muestran lo mismo, sólo cambia qué subconjunto de signatureData les
+    // llega.
+    const renderSignatureTable = (list: Client[]) => (
+        list.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+                <div className="p-6 rounded-3xl bg-foreground/5 border border-foreground/10">
+                    <KeyRound size={32} className="text-on-surface-variant" />
+                </div>
+                <p className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">No se encontraron firmas para esta búsqueda.</p>
+            </div>
+        ) : (
+            viewMode === 'lineal' ? (
+                /* VISTA LINEAL MINIMALISTA (TABLA ULTRA LIMPIA EN OBSIDIANA) */
+                <div className="glass-card-premium rounded-[2.5rem] overflow-hidden">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead>
+                                <tr className="border-b border-foreground/10 bg-surface-lowest text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
+                                    <th className="py-4 px-5 text-center w-12">#</th>
+                                    <th className="py-4 px-5">Titular / RUC</th>
+                                    <th className="py-4 px-5">Emisor de Certificado</th>
+                                    <th className="py-4 px-5">Contraseña .p12</th>
+                                    <th className="py-4 px-5">Caducidad</th>
+                                    <th className="py-4 px-5 text-center">Estado</th>
+                                    <th className="py-4 px-5 text-right">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-foreground/5 text-xs">
+                                {list.map((client, idx) => {
+                                    const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
+                                    const isExpired = daysLeft !== null && daysLeft < 0;
+                                    const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
+                                    const pwdVisible = visiblePasswords[client.id];
+                                    const isCopied = copiedId === client.id;
+
+                                    return (
+                                        <tr key={client.id} className="hover:bg-foreground/5 transition-colors group">
+                                            <td className="py-4 px-5 text-center font-bold text-on-surface-variant">{idx + 1}</td>
+                                            <td className="py-4 px-5">
+                                                <button
+                                                    onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
+                                                    className="font-bold text-on-surface hover:text-tertiary transition-colors uppercase tracking-tight text-left block font-display text-sm cursor-pointer"
+                                                >
+                                                    {client.name}
+                                                </button>
+                                                <div className="flex items-center gap-2 mt-0.5">
+                                                    <span className="text-[10px] text-on-surface-variant font-bold font-mono">{client.ruc}</span>
+                                                    {client.facturadorConfig && (
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                navigate('facturadores', { searchTerm: client.ruc });
+                                                            }}
+                                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/30 text-tertiary text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                                                            title={`Cliente con Facturador: ${client.facturadorConfig.programName}. Clic para ver.`}
+                                                        >
+                                                            <ShoppingBag size={9} /> Facturador
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className="py-4 px-5 text-on-surface-variant">
+                                                <span className="truncate max-w-[200px] block" title={client.signatureProvider || 'SRI Standard'}>
+                                                    {client.signatureProvider || 'SRI / Entidad Certificadora'}
+                                                </span>
+                                            </td>
+                                            <td className="py-4 px-5">
+                                                {client.electronicSignaturePassword ? (
+                                                    <div className="inline-flex items-center gap-1.5 bg-surface-lowest px-2.5 py-1 rounded-xl border border-foreground/10">
+                                                        <span className="font-bold text-tertiary min-w-[70px]">
+                                                            {pwdVisible ? client.electronicSignaturePassword : '••••••••'}
+                                                        </span>
+                                                        <button
+                                                            onClick={() => togglePasswordVisibility(client.id)}
+                                                            className="p-1 hover:text-on-surface text-on-surface-variant transition-colors cursor-pointer"
+                                                            title="Ver / Ocultar"
+                                                        >
+                                                            {pwdVisible ? <EyeOff size={12} /> : <Eye size={12} />}
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleCopyPassword(client.id, client.electronicSignaturePassword)}
+                                                            className="p-1 hover:text-tertiary text-on-surface-variant transition-colors cursor-pointer"
+                                                            title="Copiar clave"
+                                                        >
+                                                            {isCopied ? <Check size={12} className="text-tertiary" /> : <Copy size={12} />}
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-on-surface-variant italic text-[11px]">Sin clave</span>
+                                                )}
+                                            </td>
+                                            <td className="py-4 px-5 font-bold text-on-surface">
+                                                {formatExpiry(client.signatureExpirationDate)}
+                                            </td>
+                                            <td className="py-4 px-5 text-center">
+                                                {isExpired ? (
+                                                    <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                                                        Caducada ({Math.abs(daysLeft!)}d)
+                                                    </span>
+                                                ) : isExpiringSoon ? (
+                                                    <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                                        Vence en {daysLeft}d
+                                                    </span>
+                                                ) : (
+                                                    <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-tertiary/20 text-tertiary border border-tertiary/40 shadow-[0_0_6px_rgba(0,168,150,0.3)]">
+                                                        Válida / Activa
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="py-4 px-5 text-right space-x-2">
+                                                {client.signatureFile && (
+                                                    <button
+                                                        onClick={() => downloadStoredFile(client.signatureFile)}
+                                                        className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-[10px] font-bold uppercase transition-all border border-tertiary/30 inline-flex items-center gap-1 shadow-sm cursor-pointer"
+                                                        title="Descargar archivo Firma Electrónica (.p12)"
+                                                    >
+                                                        <UploadCloud size={12} className="rotate-180" /> Descargar .p12
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={() => {
+                                                        const pObj = client.phones?.[0];
+                                                        const phone = typeof pObj === 'object' ? (pObj as any).number || '' : (pObj || '');
+                                                        const msg = `Estimado(a) *${client.name}*, le saludamos de SantiagoCórdova.com. Le recordamos que su Firma Electrónica (.p12) vence el *${formatExpiry(client.signatureExpirationDate)}*. Por favor comuníquese para renovar su certificado a tiempo.`;
+                                                        setWhatsAppPrompt({ clientName: client.name, phone, message: msg });
+                                                    }}
+                                                    className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-[10px] font-bold uppercase transition-all border border-tertiary/30 inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                    <PhoneCall size={12} /> WhatsApp
+                                                </button>
+                                                <button
+                                                    onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
+                                                    className="px-3 py-1.5 rounded-xl bg-foreground/5 hover:bg-foreground/10 text-on-surface-variant hover:text-on-surface text-[10px] font-bold uppercase transition-all inline-flex items-center gap-1 border border-foreground/10 cursor-pointer"
+                                                >
+                                                    <ExternalLink size={12} /> Bóveda
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            ) : (
+                /* VISTA TARJETAS (FORMATO CERTIFICADO OFICIAL) */
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {list.map((client) => {
+                        const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
+                        const isExpired = daysLeft !== null && daysLeft < 0;
+                        const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
+
+                        return (
+                            <div
+                                key={client.id}
+                                className={`glass-card-premium p-6 rounded-[2.5rem] border transition-all duration-300 flex flex-col justify-between gap-4 ${
+                                    isExpired
+                                        ? 'border-rose-500/40 shadow-[0_0_25px_rgba(244,63,94,0.15)]'
+                                        : isExpiringSoon
+                                        ? 'border-amber-400/40 shadow-[0_0_25px_rgba(251,191,36,0.15)]'
+                                        : 'border-foreground/10 hover:border-tertiary/40'
+                                }`}
+                            >
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant">Verificación .p12</span>
+                                        {isExpired ? (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-500/20 text-rose-300 border border-rose-500/40">Caducada</span>
+                                        ) : isExpiringSoon ? (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">Vence en {daysLeft}d</span>
+                                        ) : (
+                                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-tertiary/20 text-tertiary border border-tertiary/40">Válida / Activa</span>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <h3 className="text-base font-black text-on-surface uppercase tracking-tight font-display line-clamp-1">{client.name}</h3>
+                                        <div className="flex items-center gap-2 mt-0.5">
+                                            <span className="text-xs font-mono font-bold text-on-surface-variant">{client.ruc}</span>
+                                            {client.facturadorConfig && (
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        navigate('facturadores', { searchTerm: client.ruc });
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/30 text-tertiary text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                                                    title={`Cliente con Facturador: ${client.facturadorConfig.programName}. Clic para ver.`}
+                                                >
+                                                    <ShoppingBag size={8} /> Facturador
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="p-3 rounded-2xl bg-surface-lowest border border-foreground/5 space-y-1.5 text-xs">
+                                        <div className="flex justify-between text-on-surface-variant">
+                                            <span>Caducidad:</span>
+                                            <strong className="text-on-surface">{formatExpiry(client.signatureExpirationDate)}</strong>
+                                        </div>
+                                        <div className="flex justify-between text-on-surface-variant">
+                                            <span>Emisor:</span>
+                                            <strong className="text-tertiary truncate max-w-[140px]">{client.signatureProvider || 'SRI Standard'}</strong>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 pt-2 border-t border-foreground/5">
+                                    {client.signatureFile && (
+                                        <button
+                                            onClick={() => downloadStoredFile(client.signatureFile)}
+                                            className="py-2 px-3 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-xs font-bold uppercase transition-all text-center flex items-center justify-center gap-1.5 border border-tertiary/30 shadow-sm cursor-pointer"
+                                            title="Descargar Firma Electrónica (.p12)"
+                                        >
+                                            <UploadCloud size={14} className="rotate-180" /> Descargar .p12
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
+                                        className="flex-1 py-2 rounded-xl bg-foreground/5 hover:bg-foreground/10 text-on-surface text-xs font-bold uppercase transition-all text-center border border-foreground/10 cursor-pointer"
+                                    >
+                                        Ir a Bóveda
+                                    </button>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            )
+        )
+    );
+
     return (
         <div className="space-y-6 animate-in fade-in duration-300 pb-24 font-sans">
 
@@ -503,232 +736,27 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                         </div>
                     )}
 
-                    {signatureData.withSignature.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
-                            <div className="p-6 rounded-3xl bg-foreground/5 border border-foreground/10">
-                                <KeyRound size={32} className="text-on-surface-variant" />
-                            </div>
-                            <p className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">No se encontraron firmas para esta búsqueda.</p>
-                        </div>
-                    ) : (
-                        viewMode === 'lineal' ? (
-                            /* VISTA LINEAL MINIMALISTA (TABLA ULTRA LIMPIA EN OBSIDIANA) */
-                            <div className="glass-card-premium rounded-[2.5rem] overflow-hidden">
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left border-collapse">
-                                        <thead>
-                                            <tr className="border-b border-foreground/10 bg-surface-lowest text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
-                                                <th className="py-4 px-5 text-center w-12">#</th>
-                                                <th className="py-4 px-5">Titular / RUC</th>
-                                                <th className="py-4 px-5">Emisor de Certificado</th>
-                                                <th className="py-4 px-5">Contraseña .p12</th>
-                                                <th className="py-4 px-5">Caducidad</th>
-                                                <th className="py-4 px-5 text-center">Estado</th>
-                                                <th className="py-4 px-5 text-right">Acciones</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-foreground/5 text-xs">
-                                            {signatureData.withSignature.map((client, idx) => {
-                                                const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
-                                                const isExpired = daysLeft !== null && daysLeft < 0;
-                                                const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
-                                                const pwdVisible = visiblePasswords[client.id];
-                                                const isCopied = copiedId === client.id;
+                    {renderSignatureTable(signatureData.withSignature)}
+                </div>
+            )}
 
-                                                return (
-                                                    <tr key={client.id} className="hover:bg-foreground/5 transition-colors group">
-                                                        <td className="py-4 px-5 text-center font-bold text-on-surface-variant">{idx + 1}</td>
-                                                        <td className="py-4 px-5">
-                                                            <button
-                                                                onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
-                                                                className="font-bold text-on-surface hover:text-tertiary transition-colors uppercase tracking-tight text-left block font-display text-sm cursor-pointer"
-                                                            >
-                                                                {client.name}
-                                                            </button>
-                                                            <div className="flex items-center gap-2 mt-0.5">
-                                                                <span className="text-[10px] text-on-surface-variant font-bold font-mono">{client.ruc}</span>
-                                                                {client.facturadorConfig && (
-                                                                    <button
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            navigate('facturadores', { searchTerm: client.ruc });
-                                                                        }}
-                                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/30 text-tertiary text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer"
-                                                                        title={`Cliente con Facturador: ${client.facturadorConfig.programName}. Clic para ver.`}
-                                                                    >
-                                                                        <ShoppingBag size={9} /> Facturador
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                        <td className="py-4 px-5 text-on-surface-variant">
-                                                            <span className="truncate max-w-[200px] block" title={client.signatureProvider || 'SRI Standard'}>
-                                                                {client.signatureProvider || 'SRI / Entidad Certificadora'}
-                                                            </span>
-                                                        </td>
-                                                        <td className="py-4 px-5">
-                                                            {client.electronicSignaturePassword ? (
-                                                                <div className="inline-flex items-center gap-1.5 bg-surface-lowest px-2.5 py-1 rounded-xl border border-foreground/10">
-                                                                    <span className="font-bold text-tertiary min-w-[70px]">
-                                                                        {pwdVisible ? client.electronicSignaturePassword : '••••••••'}
-                                                                    </span>
-                                                                    <button
-                                                                        onClick={() => togglePasswordVisibility(client.id)}
-                                                                        className="p-1 hover:text-on-surface text-on-surface-variant transition-colors cursor-pointer"
-                                                                        title="Ver / Ocultar"
-                                                                    >
-                                                                        {pwdVisible ? <EyeOff size={12} /> : <Eye size={12} />}
-                                                                    </button>
-                                                                    <button
-                                                                        onClick={() => handleCopyPassword(client.id, client.electronicSignaturePassword)}
-                                                                        className="p-1 hover:text-tertiary text-on-surface-variant transition-colors cursor-pointer"
-                                                                        title="Copiar clave"
-                                                                    >
-                                                                        {isCopied ? <Check size={12} className="text-tertiary" /> : <Copy size={12} />}
-                                                                    </button>
-                                                                </div>
-                                                            ) : (
-                                                                <span className="text-on-surface-variant italic text-[11px]">Sin clave</span>
-                                                            )}
-                                                        </td>
-                                                        <td className="py-4 px-5 font-bold text-on-surface">
-                                                            {formatExpiry(client.signatureExpirationDate)}
-                                                        </td>
-                                                        <td className="py-4 px-5 text-center">
-                                                            {isExpired ? (
-                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                                                                    Caducada ({Math.abs(daysLeft!)}d)
-                                                                </span>
-                                                            ) : isExpiringSoon ? (
-                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                                                                    Vence en {daysLeft}d
-                                                                </span>
-                                                            ) : (
-                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-tertiary/20 text-tertiary border border-tertiary/40 shadow-[0_0_6px_rgba(0,168,150,0.3)]">
-                                                                    Válida / Activa
-                                                                </span>
-                                                            )}
-                                                        </td>
-                                                        <td className="py-4 px-5 text-right space-x-2">
-                                                            {client.signatureFile && (
-                                                                <button
-                                                                    onClick={() => downloadStoredFile(client.signatureFile)}
-                                                                    className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-[10px] font-bold uppercase transition-all border border-tertiary/30 inline-flex items-center gap-1 shadow-sm cursor-pointer"
-                                                                    title="Descargar archivo Firma Electrónica (.p12)"
-                                                                >
-                                                                    <UploadCloud size={12} className="rotate-180" /> Descargar .p12
-                                                                </button>
-                                                            )}
-                                                            <button
-                                                                onClick={() => {
-                                                                    const pObj = client.phones?.[0];
-                                                                    const phone = typeof pObj === 'object' ? (pObj as any).number || '' : (pObj || '');
-                                                                    const msg = `Estimado(a) *${client.name}*, le saludamos de SantiagoCórdova.com. Le recordamos que su Firma Electrónica (.p12) vence el *${formatExpiry(client.signatureExpirationDate)}*. Por favor comuníquese para renovar su certificado a tiempo.`;
-                                                                    setWhatsAppPrompt({ clientName: client.name, phone, message: msg });
-                                                                }}
-                                                                className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-[10px] font-bold uppercase transition-all border border-tertiary/30 inline-flex items-center gap-1 cursor-pointer"
-                                                            >
-                                                                <PhoneCall size={12} /> WhatsApp
-                                                            </button>
-                                                            <button
-                                                                onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
-                                                                className="px-3 py-1.5 rounded-xl bg-foreground/5 hover:bg-foreground/10 text-on-surface-variant hover:text-on-surface text-[10px] font-bold uppercase transition-all inline-flex items-center gap-1 border border-foreground/10 cursor-pointer"
-                                                            >
-                                                                <ExternalLink size={12} /> Bóveda
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        ) : (
-                            /* VISTA TARJETAS (FORMATO CERTIFICADO OFICIAL) */
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                                {signatureData.withSignature.map((client) => {
-                                    const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
-                                    const isExpired = daysLeft !== null && daysLeft < 0;
-                                    const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
+            {/* ── TAB 1b: SÓLO LOS QUE TIENEN RUC PARA FACTURAR ── */}
+            {tab === 'con-ruc' && (
+                <div className="space-y-6">
+                    <p className="text-xs text-on-surface-variant font-sans">
+                        Mostrando <strong className="text-on-surface">{signatureData.conRuc.length}</strong> firma(s) de clientes con RUC válido (13 dígitos, terminado en 001) — listos para emitir comprobantes.
+                    </p>
+                    {renderSignatureTable(signatureData.conRuc)}
+                </div>
+            )}
 
-                                    return (
-                                        <div
-                                            key={client.id}
-                                            className={`glass-card-premium p-6 rounded-[2.5rem] border transition-all duration-300 flex flex-col justify-between gap-4 ${
-                                                isExpired
-                                                    ? 'border-rose-500/40 shadow-[0_0_25px_rgba(244,63,94,0.15)]'
-                                                    : isExpiringSoon
-                                                    ? 'border-amber-400/40 shadow-[0_0_25px_rgba(251,191,36,0.15)]'
-                                                    : 'border-foreground/10 hover:border-tertiary/40'
-                                            }`}
-                                        >
-                                            <div className="space-y-3">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <span className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant">Verificación .p12</span>
-                                                    {isExpired ? (
-                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-500/20 text-rose-300 border border-rose-500/40">Caducada</span>
-                                                    ) : isExpiringSoon ? (
-                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">Vence en {daysLeft}d</span>
-                                                    ) : (
-                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-tertiary/20 text-tertiary border border-tertiary/40">Válida / Activa</span>
-                                                    )}
-                                                </div>
-
-                                                <div>
-                                                    <h3 className="text-base font-black text-on-surface uppercase tracking-tight font-display line-clamp-1">{client.name}</h3>
-                                                    <div className="flex items-center gap-2 mt-0.5">
-                                                        <span className="text-xs font-mono font-bold text-on-surface-variant">{client.ruc}</span>
-                                                        {client.facturadorConfig && (
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    navigate('facturadores', { searchTerm: client.ruc });
-                                                                }}
-                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/30 text-tertiary text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer"
-                                                                title={`Cliente con Facturador: ${client.facturadorConfig.programName}. Clic para ver.`}
-                                                            >
-                                                                <ShoppingBag size={8} /> Facturador
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                <div className="p-3 rounded-2xl bg-surface-lowest border border-foreground/5 space-y-1.5 text-xs">
-                                                    <div className="flex justify-between text-on-surface-variant">
-                                                        <span>Caducidad:</span>
-                                                        <strong className="text-on-surface">{formatExpiry(client.signatureExpirationDate)}</strong>
-                                                    </div>
-                                                    <div className="flex justify-between text-on-surface-variant">
-                                                        <span>Emisor:</span>
-                                                        <strong className="text-tertiary truncate max-w-[140px]">{client.signatureProvider || 'SRI Standard'}</strong>
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-2 pt-2 border-t border-foreground/5">
-                                                {client.signatureFile && (
-                                                    <button
-                                                        onClick={() => downloadStoredFile(client.signatureFile)}
-                                                        className="py-2 px-3 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-xs font-bold uppercase transition-all text-center flex items-center justify-center gap-1.5 border border-tertiary/30 shadow-sm cursor-pointer"
-                                                        title="Descargar Firma Electrónica (.p12)"
-                                                    >
-                                                        <UploadCloud size={14} className="rotate-180" /> Descargar .p12
-                                                    </button>
-                                                )}
-                                                <button
-                                                    onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
-                                                    className="flex-1 py-2 rounded-xl bg-foreground/5 hover:bg-foreground/10 text-on-surface text-xs font-bold uppercase transition-all text-center border border-foreground/10 cursor-pointer"
-                                                >
-                                                    Ir a Bóveda
-                                                </button>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )
-                    )}
+            {/* ── TAB 1c: FIRMAS SIN RUC DE FACTURACIÓN O TEMPORALES (10-30 DÍAS) ── */}
+            {tab === 'solo-firma' && (
+                <div className="space-y-6">
+                    <p className="text-xs text-on-surface-variant font-sans">
+                        Mostrando <strong className="text-on-surface">{signatureData.soloFirma.length}</strong> firma(s) sin RUC de facturación, de solo-plan, o de firma temporal (10-30 días).
+                    </p>
+                    {renderSignatureTable(signatureData.soloFirma)}
                 </div>
             )}
 
