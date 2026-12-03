@@ -2397,8 +2397,12 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
           
           <div className="space-y-1.5 relative z-10 font-mono">
             <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-[#00A896]/15 text-[#00A896] text-[9px] font-bold uppercase tracking-widest border border-[#00A896]/30 shadow-[0_0_8px_rgba(0,168,150,0.3)]">
-                Emisor SRI • Modo Producción
+              <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest border ${
+                ambiente === '2'
+                  ? 'bg-[#00A896]/15 text-[#00A896] border-[#00A896]/30 shadow-[0_0_8px_rgba(0,168,150,0.3)]'
+                  : 'bg-amber-500/15 text-amber-500 border-amber-500/30 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
+              }`}>
+                Emisor SRI • {ambiente === '2' ? 'Modo Producción' : 'Modo Pruebas'}
               </span>
             </div>
             <h3 className="text-xl font-black uppercase tracking-tight text-slate-900 dark:text-white font-display">
