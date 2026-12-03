@@ -1,22 +1,19 @@
 import { arePeriodsEqual } from '../components/features/TaxComplianceMatrix';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Client, DeclarationStatus, Declaration, TaxRegime, Screen, ClientFilter, ServiceFeesConfig, TranscribableField, TaxObligationType } from '../types';
+import { Client, DeclarationStatus, Declaration, TaxRegime, Screen, ClientFilter, TaxObligationType } from '../types';
 import {
     AlertCircle, AlertTriangle, ArrowUpDown, Briefcase, Check, CheckCircle2, Clock, DollarSign, FileText,
     Filter, LayoutGrid, LayoutList, MessageCircle, Plus, PlusCircle, Search,
     Shield, ShieldCheck, Sparkles, Store, Trash2, UploadCloud, Users, X, Zap,
-    Download, Copy, FileSpreadsheet, Building2,
+    Copy, FileSpreadsheet, Building2,
     KeyRound
 } from 'lucide-react';
-import { validateIdentifier, getDaysUntilDue, getPeriod, validateSriPassword, formatPeriodForDisplay, getDueDateForPeriod, getNextPeriod, getIdentifierSortKey, fetchSRIPublicData, safeFormat, isSriPasswordUpdated } from '../services/sri';
+import { getPeriod, formatPeriodForDisplay, getDueDateForPeriod, safeFormat, isSriPasswordUpdated } from '../services/sri';
 import { Modal } from '../components/ui/Modal';
 import { v4 as uuidv4 } from 'uuid';
-import { summarizeTextWithGemini, analyzeClientPhoto } from '../services/geminiService';
 import { isPast, subMonths, subYears, differenceInCalendarDays } from 'date-fns';
 import { getClientServiceFee, isCourtesyClient } from '../services/clientService';
-import { useTranscription } from '../hooks/useTranscription';
-import { BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { ClientDetailView } from '../components/features/ClientDetailView';
 import { ClientForm } from '../components/features/ClientForm';
 import { useToast } from '../context/ToastContext';
@@ -234,7 +231,6 @@ export const ClientsScreen: React.FC<ClientsScreenProps> = ({
     const [bulkResults, setBulkResults] = useState<BulkUploadResult[]>([]);
     const [isBulkReportOpen, setIsBulkReportOpen] = useState(false);
     const [isGlobalUploadOpen, setIsGlobalUploadOpen] = useState(false);
-    const [isAnalysisExpanded, setIsAnalysisExpanded] = useState(false);
     const [previewItem, setPreviewItem] = useState<{ client: Client, declaration: Declaration } | null>(null);
 
     // Bulk Wizard State
