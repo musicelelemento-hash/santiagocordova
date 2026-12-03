@@ -120,7 +120,6 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
     const [isProcessing, setIsProcessing] = useState(false);
     const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
     const [isReceiptOpen, setIsReceiptOpen] = useState(false);
-    const [isAnalysisExpanded, setIsAnalysisExpanded] = useState(false);
     const [isSyncMatrixModalOpen, setIsSyncMatrixModalOpen] = useState(false);
     const [isSyncingMatrix, setIsSyncingMatrix] = useState(false);
     const [selectedSyncKeys, setSelectedSyncKeys] = useState<Set<string>>(new Set());
