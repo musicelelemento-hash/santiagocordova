@@ -868,7 +868,7 @@ export const TelegramBotScreen: React.FC<TelegramBotScreenProps> = ({ navigate, 
                                             </td>
                                             <td className="py-3 px-4 text-right">
                                                 <button
-                                                    onClick={() => navigate('clients', { clientToView: c })}
+                                                    onClick={() => navigate('clients', { clientIdToView: c.id })}
                                                     className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-all"
                                                 >
                                                     Ver Perfil
