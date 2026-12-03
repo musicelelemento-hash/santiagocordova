@@ -1478,7 +1478,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                 const entry: any = {
                     ...(existing || {}),
                     period: periodKey,
-                    status: existing?.status || DeclarationStatus.Pendiente,
+                    status: estadoAlCobrar(existing || undefined),
                     is_paid: true,
                     is_advance: true,
                     paidAt: nowIso,
