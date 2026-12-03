@@ -1248,7 +1248,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
       { code: '3', label: 'Retención de IVA del 30% (Bienes generales)', rate: 30.0 },
       { code: '5', label: 'Retención de IVA del 50% (Servicios profesionales/Arriendos)', rate: 50.0 },
       { code: '7', label: 'Retención de IVA del 70% (Servicios generales)', rate: 70.0 },
-      { code: '10', label: 'Retención de IVA del 100% (Importación de servicios / liquidaciones)', rate: 10.0 }
+      { code: '10', label: 'Retención de IVA del 100% (Importación de servicios / liquidaciones)', rate: 100.0 }
     ]
   };
 
