@@ -154,8 +154,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'factura' | 'retencion' | 'nota_credito' | 'nota_debito' | 'guia' | 'liquidacion' | 'historial' | 'validador' | 'configuracion' | 'firma'>('dashboard');
     const [accionesFactura, setAccionesFactura] = useState(false);
-  const [isFacturacionOpen, setIsFacturacionOpen] = useState(true);
-  const [isHerramientasOpen, setIsHerramientasOpen] = useState(true);
   const [isActionsDropdownOpen, setIsActionsDropdownOpen] = useState(false);
   const [isPosModalOpen, setIsPosModalOpen] = useState(false);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
@@ -526,7 +524,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   const [isEditingSignature, setIsEditingSignature] = useState<boolean>(
     () => !localStorage.getItem('sc_sri_p12_base64')
   );
-  const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   const [showP12Password, setShowP12Password] = useState(false);
   const [emisorLogo, setEmisorLogo] = useState(() => localStorage.getItem('sc_emisor_logo') || '');
 
@@ -538,7 +535,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   const [lastSeqRetencion, setLastSeqRetencion] = useState<number>(
     () => Number(localStorage.getItem('sc_sri_last_seq_retencion')) || 0
   );
-  const [selectedComprobanteForRide, setSelectedComprobanteForRide] = useState<HistoricComprobante | null>(null);
 
   const activeClientObj = useMemo(() => {
     return clients.find(c => c.id === selectedClient) || null;
