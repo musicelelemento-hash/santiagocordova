@@ -1,18 +1,16 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Task, TaskStatus, Client, TaxRegime, Screen, DeclarationStatus } from '../types';
-import { 
-    Plus, Search, X, CheckCircle, FileText, User, 
-    ArrowRight, UploadCloud, Smartphone, LayoutDashboard, 
-    Zap, Briefcase, Calendar, DollarSign, Activity,
-    TrendingUp, Target, Clock, Shield, ChevronRight,
-    MessageSquare, ExternalLink
+import { Task, TaskStatus, Screen, DeclarationStatus } from '../types';
+import {
+    Plus, Search, X, CheckCircle, FileText, User,
+    ArrowRight, UploadCloud,
+    Zap, Briefcase, Calendar, Clock, Shield,
+    MessageSquare
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { v4 as uuidv4 } from 'uuid';
 import { addDays } from 'date-fns';
-import { getIdentifierSortKey, getPeriod, getDueDateForPeriod, formatPeriodForDisplay, safeFormat, getWhatsAppUrl } from '../services/sri';
+import { getIdentifierSortKey, getDueDateForPeriod, formatPeriodForDisplay, safeFormat } from '../services/sri';
 import { TaskDetailView } from '../components/features/TaskDetailView';
-import { useTranscription } from '../hooks/useTranscription';
 import { useAppStore } from '../store/useAppStore';
 import { useToast } from '../context/ToastContext';
 import { extractDataFromDeclarationPdf, fileToBase64 } from '../services/pdfExtraction';
@@ -25,16 +23,6 @@ interface TasksScreenProps {
     initialTaskData?: Partial<Task> | null;
     clearInitialTaskData?: () => void;
 }
-
-const newClientInitialState: Partial<Client> = {
-    regime: TaxRegime.General,
-    declarations: [],
-    sriPassword: '',
-    ruc: '',
-    name: '',
-    isActive: true,
-    phones: [''],
-};
 
 export const TasksScreen: React.FC<TasksScreenProps> = ({ navigate, taskFilter, clearTaskFilter, initialTaskData, clearInitialTaskData }) => {
     const { tasks, setTasks, clients, setClients, serviceFees } = useAppStore();
@@ -51,15 +39,6 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({ navigate, taskFilter, 
     const [uploadingTask, setUploadingTask] = useState<Task | null>(null);
     const [isAnalyzingPdf, setIsAnalyzingPdf] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
-
-    // State for the "Add Client" modal within TasksScreen
-    const [isAddClientModalOpen, setIsAddClientModalOpen] = useState(false);
-    const [newClient, setNewClient] = useState<Partial<Client>>(newClientInitialState);
-    const [validationErrors, setValidationErrors] = useState<Record<string, string | undefined>>({});
-    const [modalFeedback, setModalFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-
-    const phoneInputRefs = useRef<(HTMLInputElement | null)[]>([]);
-    const { isRecording, transcribingField, transcription, error: transcriptionError, startTranscription, stopTranscription } = useTranscription();
 
     const handleNewTaskTitleChange = (title: string, existingData: Partial<Task> = newTask) => {
         let cost: number | undefined = existingData.cost;
