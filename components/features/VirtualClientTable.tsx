@@ -479,7 +479,7 @@ const TableRow = memo(({ index, style, clients, serviceFees, onView, onQuickActi
                             onClick={(e) => {
                                 e.stopPropagation();
                                 if (onNavigate) {
-                                    onNavigate('declaraciones', { clientFilter: client.ruc, clientId: client.id });
+                                    onNavigate('declaraciones', { clientFilter: { searchTerm: client.ruc }, clientId: client.id });
                                 } else {
                                     onQuickAction(client, 'declare', period);
                                 }

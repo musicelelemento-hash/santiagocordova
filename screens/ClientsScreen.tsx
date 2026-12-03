@@ -1613,7 +1613,7 @@ export const ClientsScreen: React.FC<ClientsScreenProps> = ({
                             </div>
                         </div>
                         <button 
-                            onClick={() => navigate('clients', { initialFilter: null })}
+                            onClick={() => navigate('clients', { clientFilter: null })}
                             className="px-6 py-3 rounded-2xl bg-surface-medium text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant hover:text-primary border border-outline-variant transition-all font-premium active:scale-95"
                         >
                             RESETEAR VISTA

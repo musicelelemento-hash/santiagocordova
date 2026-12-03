@@ -879,7 +879,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                 title: `Vencimiento Crítico: Dígito ${tacticalInfo.todayDigit}`,
                 desc: `Hay ${urgentPriorities.length} clientes que vencen hoy según el SRI. Prioridad inmediata.`,
                 priority: 'high',
-                action: () => navigate('clients', { initialFilter: { activeGroupTab: 'vencidos' } })
+                action: () => navigate('clients', { clientFilter: { activeGroupTab: 'vencidos' } })
             });
         }
 
@@ -888,7 +888,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                 title: 'Renovación de Firmas',
                 desc: `${expiringSignatures.length} firmas están por caducar. Gestionar renovaciones para evitar bloqueos.`,
                 priority: 'medium',
-                action: () => navigate('clients', { initialFilter: { activeGroupTab: 'all' } })
+                action: () => navigate('clients', { clientFilter: { activeGroupTab: 'all' } })
             });
         }
 
@@ -897,7 +897,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                 title: 'Seguimiento de Devoluciones',
                 desc: `Tienes ${activeRentaRefunds.length} trámites de renta en curso. Revisa el estatus para asegurar el depósito.`,
                 priority: 'low',
-                action: () => navigate('clients', { initialFilter: { activeGroupTab: 'all' } })
+                action: () => navigate('clients', { clientFilter: { activeGroupTab: 'all' } })
             });
         }
 
@@ -1376,7 +1376,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                     </button>
                                     {clients.some(c => c.isDeleted) && (
                                         <button
-                                            onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'trash' } })}
+                                            onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'trash' } })}
                                             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold text-rose-400 hover:text-white hover:bg-rose-500/20 transition-all whitespace-nowrap cursor-pointer"
                                             title="Ver clientes en la Papelera de reciclaje"
                                         >
@@ -1386,7 +1386,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                     )}
                                     {clients.some(c => !c.isDeleted && !(c.isActive ?? true)) && (
                                         <button
-                                            onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'inactive' } })}
+                                            onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'inactive' } })}
                                             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold text-amber-400 hover:text-white hover:bg-amber-500/20 transition-all whitespace-nowrap cursor-pointer"
                                             title="Ver clientes inactivos / pausados"
                                         >
@@ -1476,7 +1476,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                         <div className="panel-cascada p-0 relative overflow-hidden flex sm:grid sm:grid-cols-4 overflow-x-auto snap-x snap-mandatory hide-scrollbar rounded-3xl border border-foreground/10 bg-surface-lowest backdrop-blur-xl">
                             {/* KPI 1: Clientes */}
                             <button
-                                onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'all' } })}
+                                onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'all' } })}
                                 className="panel-tarjeta-plana group flex-none w-[55vw] sm:w-auto snap-center flex items-center gap-4 p-6 sm:p-7 border-r border-foreground/10 hover:bg-foreground/5 transition-colors text-left cursor-pointer"
                             >
                                 <div className="p-3.5 rounded-2xl bg-gradient-to-br from-indigo-500 to-primary text-white shadow-lg shadow-primary/25 group-hover:scale-110 transition-transform duration-300 shrink-0">
@@ -1491,7 +1491,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
 
                             {/* KPI 2: Facturación */}
                             <button
-                                onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'all' } })}
+                                onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'all' } })}
                                 className="panel-tarjeta-plana group flex-none w-[55vw] sm:w-auto snap-center flex items-center gap-4 p-6 sm:p-7 border-r border-foreground/10 hover:bg-foreground/5 transition-colors text-left cursor-pointer"
                             >
                                 <div className="p-3.5 rounded-2xl bg-gradient-to-br from-tertiary to-tertiary text-white shadow-lg shadow-tertiary/30 group-hover:scale-110 transition-transform duration-300 shrink-0">
@@ -1514,7 +1514,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                 const hasMissing = missingPdfCount > 0;
                                 return (
                                     <button
-                                        onClick={() => navigate('clients', { initialFilter: { hasMissingPdf: true } })}
+                                        onClick={() => navigate('clients', { clientFilter: { hasMissingPdf: true } })}
                                         className="panel-tarjeta-plana group flex-none w-[55vw] sm:w-auto snap-center flex items-center gap-4 p-6 sm:p-7 border-r border-foreground/10 hover:bg-foreground/5 transition-colors text-left cursor-pointer"
                                     >
                                         <div className={`p-3.5 rounded-2xl text-on-surface shadow-lg shrink-0 group-hover:scale-110 transition-transform duration-300 ${
@@ -1537,7 +1537,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
 
                             {/* KPI 4: Cartera por Cobrar */}
                             <button
-                                onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'cobros' } })}
+                                onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'cobros' } })}
                                 className="panel-tarjeta-plana group flex-none w-[60vw] sm:w-auto snap-center flex flex-col justify-center p-6 sm:p-7 relative overflow-hidden hover:bg-foreground/5 transition-colors text-left cursor-pointer"
                             >
                                 <div className="absolute inset-0 bg-gradient-to-br from-rose-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
@@ -2474,7 +2474,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                         return (
                                             <div
                                                 key={idx}
-                                                onClick={() => navigate('clients', { initialFilter: { activeGroupTab: item.filterId } })}
+                                                onClick={() => navigate('clients', { clientFilter: { activeGroupTab: item.filterId } })}
                                                 className="panel-tarjeta p-5 rounded-2xl border border-foreground/10 bg-surface-lowest hover:bg-foreground/5 cursor-pointer transition-all duration-300 relative overflow-hidden group shadow-lg"
                                             >
                                                 <div className={`absolute top-0 left-0 w-1.5 h-full ${item.barColor} opacity-70 group-hover:opacity-100 transition-opacity`}></div>
@@ -3429,7 +3429,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
             {activeRentaRefunds.length > 0 && (
                 <div className="fixed bottom-24 right-6 z-50 animate-bounce-slow">
                     <button
-                        onClick={() => navigate('clients', { initialFilter: { activeGroupTab: 'all' } })}
+                        onClick={() => navigate('clients', { clientFilter: { activeGroupTab: 'all' } })}
                         className="group relative flex items-center gap-3 p-4 bg-gradient-to-br from-amber-500 to-[#C9A96E] text-slate-950 rounded-[2rem] shadow-[0_20px_40px_rgba(245,158,11,0.4)] border border-amber-300/30 transition-all hover:scale-105 active:scale-95 cursor-pointer font-mono font-bold"
                     >
                         <div className="absolute inset-0 bg-foreground/20 blur-xl rounded-full opacity-0 group-hover:opacity-100 transition-opacity"></div>
