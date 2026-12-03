@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2,
-  CircleDot, Clock, Eye, Gauge, Info, LayoutGrid, Maximize2, Minimize2,
+  CircleDot, Clock, Eye, Gauge, Info, LayoutGrid, Minimize2,
   Pause, Play, Search, ShieldAlert, Sparkles, Square, Timer, TrendingUp,
   Wifi, WifiOff, X, KeyRound
 } from 'lucide-react';
