@@ -1,13 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Screen, DeclarationStatus, TaskStatus, AnalysisType, TaxRegime, Client, Task, ServiceFeesConfig, FinancialItem } from '../types';
+import { Screen, DeclarationStatus, TaskStatus, AnalysisType, TaxRegime } from '../types';
 import { getClientServiceFee } from '../services/clientService';
 import { runStrategicAnalysis } from '../services/geminiService';
 import DOMPurify from 'dompurify';
 import {
-    Loader, AlertTriangle, TrendingUp, BarChart,
+    Loader, AlertTriangle, TrendingUp,
     DollarSign, Clock, Zap, Activity, Users, Shield,
-    LineChart, Calendar, PieChart as PieChartIcon,
-    ChevronRight, TrendingDown, Target, Briefcase, MessageSquare
+    ChevronRight, MessageSquare
 } from 'lucide-react';
 import {
     AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -279,13 +278,12 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ navigate }) => {
 
             {/* ── 4 LUXURY KPI METRIC CARDS ── */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 px-4 sm:px-0">
-                <MetricCard 
-                    title="Ingresos Totales" 
-                    value={`$${metrics.totalPaid.toFixed(2)}`} 
-                    description="Efectivo Liquidado (Pagado)" 
-                    color="bg-gradient-to-br from-tertiary to-tertiary shadow-tertiary/20" 
-                    icon={DollarSign} 
-                    trend="+12.4%"
+                <MetricCard
+                    title="Ingresos Totales"
+                    value={`$${metrics.totalPaid.toFixed(2)}`}
+                    description="Efectivo Liquidado (Pagado)"
+                    color="bg-gradient-to-br from-tertiary to-tertiary shadow-tertiary/20"
+                    icon={DollarSign}
                 />
                 <MetricCard 
                     title="Cuentas x Cobrar" 
