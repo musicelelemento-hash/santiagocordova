@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-    Wallet, DollarSign, ArrowUpRight, ArrowDownLeft, Lock, Unlock, 
-    Plus, Search, Printer, CheckCircle, AlertTriangle, RefreshCw, 
-    FileText, Calendar, Clock, CreditCard, Banknote, ShieldCheck, UserCheck, Trash2
+import {
+    Wallet, ArrowUpRight, ArrowDownLeft, Lock, Unlock,
+    Plus, Printer, CreditCard, Banknote
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { Client } from '../types';
 import { useToast } from '../context/ToastContext';
 import { Modal } from '../components/ui/Modal';
 import { db } from '../services/db';
