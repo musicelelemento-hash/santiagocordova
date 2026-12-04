@@ -897,6 +897,8 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
           )}
         </div>
 
+        <BucleRemotoCard periodo={periodo} clientes={colaParaDeclarar(resumen)} etiquetaPeriodo={periodoLegible(periodo)} />
+
         {listaUI}
 
         <Modal isOpen={dossierMovil} onClose={() => setDossierMovil(false)} title="Expediente del mes" size="2xl">
