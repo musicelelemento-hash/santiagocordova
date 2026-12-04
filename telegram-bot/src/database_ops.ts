@@ -3297,18 +3297,40 @@ export async function getInternalManagementSummary(): Promise<{
         const prevMonthNum = currentMonth === 1 ? 12 : currentMonth - 1;
         const activeIvaPeriod = `${prevMonthYear}-${String(prevMonthNum).padStart(2, '0')}`;
 
+        // 04-dic-2026: contaba filas de sri_declaraciones con status='Pendiente'
+        // literal. Pero por la regla del proyecto ("cobrar no es declarar",
+        // services/complianceEngine.ts: isDeclared/estadoAlCobrar), un cliente
+        // que simplemente no declaró todavía NO TIENE FILA — el estado
+        // "Pendiente" es la AUSENCIA de fila, no un valor guardado. La única vez
+        // que database_ops.ts escribe status:'Pendiente' de verdad es el caso
+        // angosto de markPaymentAsPaid (cobrado antes de declarar). Con la
+        // consulta vieja, este contador casi siempre mostraba cero o casi cero
+        // sin que fuera cierto. Ahora: mensuales × SIN fila Enviada/Pagada/con
+        // comprobante para el período activo — el mismo criterio que usa
+        // isDeclared() en la web.
+        const { data: allClients } = await supabase
+            .from('clients')
+            .select('id, ruc, regime, tax_profile')
+            .eq('is_deleted', false);
+        const mensuales = (allClients || []).filter((c: any) => getClientObligations(c).ivaFrequency === 'Mensual');
+
         const { data: decls } = await supabase
             .from('sri_declaraciones')
-            .select('id, status')
+            .select('client_id, status, proof_file')
             .eq('type', 'IVA')
-            .ilike('period', `${activeIvaPeriod}%`)
-            .eq('status', 'Pendiente');
+            .ilike('period', `${activeIvaPeriod}%`);
+        const declaradoIds = new Set(
+            (decls || [])
+                .filter((d: any) => d.status === 'Enviada' || d.status === 'Pagada' || !!d.proof_file)
+                .map((d: any) => d.client_id)
+        );
+        const pendingIvaCount = mensuales.filter((c: any) => !declaradoIds.has(c.id)).length;
 
         return {
             missingKeysCount: missingKeys.length,
             expiringSignaturesCount: expiringSignatures,
             incompleteClientsCount: incomplete.length,
-            pendingIvaCount: decls?.length || 0
+            pendingIvaCount
         };
     } catch (e) {
         console.error("Error en getInternalManagementSummary:", e);
