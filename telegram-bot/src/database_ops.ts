@@ -3342,7 +3342,7 @@ export async function getFacturadoresSummary(): Promise<{
     try {
         const { data: clients, error } = await supabase
             .from('clients')
-            .select('id, name, ruc, phones, signature_file, signature_expiration, tax_profile, billing_plans')
+            .select('id, name, ruc, phones, signature_file, signature_expiration, tax_profile, billing_plans(*)')
             .eq('is_deleted', false)
             .order('name', { ascending: true });
 
@@ -3374,7 +3374,16 @@ export async function getFacturadoresSummary(): Promise<{
             if (isExternal) externalAccountantCount++;
 
             const bp = (Array.isArray(c.billing_plans) && c.billing_plans[0]) || tp.billingPlan || tp.billing_plan || null;
-            const software = (bp?.software || tp.invoicingSoftware || (hasSig ? 'Talonario Amigo' : 'Facturador SRI')).trim();
+            // 04-dic-2026: leía `bp.software`, un campo que no existe en BillingPlan
+            // (ver types/client.ts) — el nombre real es `programName` (`program_name`
+            // en la tabla billing_plans). Con el nombre viejo, software siempre caía
+            // al fallback por firma/sin firma: NINGÚN cliente contaba jamás como
+            // Ecuafact o Zifact aunque así figurara en su ficha real, y el reparto de
+            // este resumen era pura invención. Además faltaba el `(*)` para incrustar
+            // la tabla relacionada billing_plans (ver agent.ts:524, que sí lo hace) —
+            // sin eso PostgREST rechaza la consulta entera (42703, columna inexistente)
+            // y esta función caía siempre al catch con todo en cero.
+            const software = (bp?.programName || tp.invoicingSoftware || (hasSig ? 'Talonario Amigo' : 'Facturador SRI')).trim();
             const sLower = software.toLowerCase();
 
             if (sLower.includes('talonario')) talonarioCount++;
@@ -3459,7 +3468,7 @@ export async function getLlenadoSummary(): Promise<{
     try {
         const { data: clients, error } = await supabase
             .from('clients')
-            .select('id, name, ruc, phones, tax_profile, billing_plans')
+            .select('id, name, ruc, phones, tax_profile, billing_plans(*)')
             .eq('is_deleted', false);
 
         if (error) throw error;
@@ -3528,7 +3537,12 @@ export async function getLlenadoSummary(): Promise<{
  */
 export async function getClientFacturadorCredentials(query: string): Promise<{ ok: boolean; message: string; client?: any }> {
     try {
-        const clients = await findClients(query);
+        // 04-dic-2026: con el default '*' de findClients(), PostgREST nunca incrusta
+        // la tabla relacionada `billing_plans` — hay que pedirla explícito con
+        // `billing_plans(*)` (mismo patrón que agent.ts:524). Sin esto, `c.billing_plans`
+        // era siempre `undefined` y esta función jamás pudo mostrar el usuario/clave/plan
+        // real de ningún cliente, sin importar lo que hubiera guardado en su ficha.
+        const clients = await findClients(query, '*, billing_plans(*)');
         if (!clients || clients.length === 0) {
             return { ok: false, message: `🔍 No se encontró ningún cliente que coincida con "${query}".` };
         }
@@ -3536,11 +3550,21 @@ export async function getClientFacturadorCredentials(query: string): Promise<{ o
         const c = clients[0];
         const tp = c.tax_profile || {};
         const bp = (Array.isArray(c.billing_plans) && c.billing_plans[0]) || tp.billingPlan || {};
-        
-        const software = bp.software || tp.invoicingSoftware || (c.signature_file ? 'Talonario Amigo' : 'Facturador SRI Gratuito');
+
+        // `bp.software` no existe en BillingPlan (types/client.ts): el campo real es
+        // `programName`. Con el nombre viejo, `software` caía siempre al fallback
+        // por firma/sin firma, así que a un cliente de Ecuafact o Zifact se le
+        // mostraba el link y la etiqueta de Talonario Amigo o del SRI — el portal
+        // equivocado para iniciar sesión.
+        const software = bp.programName || tp.invoicingSoftware || (c.signature_file ? 'Talonario Amigo' : 'Facturador SRI Gratuito');
         const username = bp.username || c.ruc;
-        const password = bp.password || tp.sri_password || tp.sriCredencial?.password || 'No registrada';
+        // La clave SRI sólo sirve como "Clave Facturador" cuando el software ES el
+        // módulo gratuito del propio SRI (ahí se entra con la misma credencial). Para
+        // cualquier plataforma de terceros (Ecuafact, Zifact, Talonario Amigo) mostrar
+        // la clave del SRI bajo esa etiqueta es mostrar una clave que no sirve ahí.
+        const esSriGratuito = /sri|gratuito/i.test(software);
         const sriPass = c.sri_password || tp.sri_password || tp.sriCredencial?.password || 'No registrada';
+        const password = bp.password || (esSriGratuito ? sriPass : null) || 'No registrada';
         const sigPass = c.signature_password || tp.electronicSignaturePassword || 'No registrada';
         
         // Portal URL
@@ -3596,7 +3620,7 @@ export async function getRenovacionesSummary(): Promise<{
     try {
         const { data: clients, error } = await supabase
             .from('clients')
-            .select('id, name, ruc, phones, signature_file, signature_expiration, tax_profile, billing_plans')
+            .select('id, name, ruc, phones, signature_file, signature_expiration, tax_profile, billing_plans(*)')
             .eq('is_deleted', false)
             .order('name', { ascending: true });
 
@@ -3620,7 +3644,7 @@ export async function getRenovacionesSummary(): Promise<{
                     expiringPlans.push({
                         name: c.name,
                         ruc: c.ruc,
-                        software: bp.software || 'Facturador',
+                        software: bp.programName || 'Facturador',
                         diffDays
                     });
                 }
