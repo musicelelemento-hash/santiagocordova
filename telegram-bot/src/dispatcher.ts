@@ -15,6 +15,7 @@
 
 import { supabase } from './supabase';
 import { sendEmailWithAttachment } from './gmail';
+import { enviarTextoWhatsApp } from './whatsapp';
 
 const GMAIL_CHAT = String(process.env.EMAIL_CHAT_ID || '').trim();
 const RESEND_KEY = String(process.env.RESEND_API_KEY || '').trim();
@@ -96,19 +97,10 @@ async function enviarEmailResend(to: string, subject: string, text: string, adju
 
 async function enviarWhatsApp(destino: string, mensaje: string): Promise<void> {
     // Meta Cloud API (oficial y gratis hasta 1.000 conversaciones/mes).
+    // Misma función que usa el canal conversacional (src/whatsapp.ts): un solo
+    // lugar que sabe hablarle a la Graph API de Meta.
     if (WA_PROVIDER === 'meta') {
-        if (!WA_TOKEN || !WA_PHONE_ID) throw new Error('Meta: faltan WHATSAPP_TOKEN / WHATSAPP_PHONE_ID');
-        const res = await fetch(`https://graph.facebook.com/v20.0/${WA_PHONE_ID}/messages`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                messaging_product: 'whatsapp',
-                to: destino.replace(/^\+/, ''),
-                type: 'text',
-                text: { body: mensaje },
-            }),
-        });
-        if (!res.ok) throw new Error(`Meta respondió ${res.status}: ${(await res.text()).slice(0, 120)}`);
+        await enviarTextoWhatsApp(destino, mensaje);
         return;
     }
 

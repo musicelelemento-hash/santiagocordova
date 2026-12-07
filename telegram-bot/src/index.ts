@@ -4,6 +4,7 @@ import { processChatWithAgentLoop, BOT_NAME, STATUS_ICON } from './agent';
 import { clearChatHistory, saveMessage } from './database';
 import { getAuthUrl, setTokenFromCode, sendEmailWithAttachment } from './gmail';
 import { despacharNotificaciones, iniciarDespachador, estadoCanales } from './dispatcher';
+import { whatsappConfigurado, esNumeroAutorizado, verificarWebhookWhatsApp, extraerMensajeEntrante, enviarTextoWhatsApp } from './whatsapp';
 import express from 'express';
 import { timingSafeEqual } from 'crypto';
 import { transcribeAudioUrl, textToSpeech, updateVoiceConfig, getVoiceStatus } from './voice';
@@ -4214,11 +4215,50 @@ app.post('/email/declaracion', async (req, res) => {
     }
 });
 
+// ── Canal conversacional de WhatsApp (Meta Cloud API) ───────────────────────
+// Mismo cerebro que Baku en Telegram: Santiago le escribe por WhatsApp y
+// `processChatWithAgentLoop` le contesta (y puede mandarle PDFs ahí mismo,
+// ver `download_client_proof` en agent.ts). Sólo conversa con los números de
+// WHATSAPP_ALLOWED_NUMBERS — nadie más puede escribirle a este bot.
+app.get('/whatsapp/webhook', (req, res) => {
+    const challenge = verificarWebhookWhatsApp(req.query as Record<string, any>);
+    if (challenge !== null) return res.status(200).send(challenge);
+    return res.sendStatus(403);
+});
+
+app.post('/whatsapp/webhook', async (req, res) => {
+    // Meta exige una respuesta rápida; el trabajo real sigue después, sin bloquear el ack.
+    res.sendStatus(200);
+    try {
+        const entrante = extraerMensajeEntrante(req.body);
+        if (!entrante) return; // confirmaciones de estado (sent/delivered/read), no un mensaje nuevo
+
+        if (!esNumeroAutorizado(entrante.from)) {
+            console.warn(`⛔ [WHATSAPP] Número no autorizado: ${entrante.from}`);
+            return;
+        }
+
+        if (entrante.tipo !== 'texto') {
+            await enviarTextoWhatsApp(entrante.from, 'Por ahora sólo entiendo texto por acá. Escribime tu pedido.');
+            return;
+        }
+
+        const chatId = `wa:${entrante.from}`;
+        const respuesta = await processChatWithAgentLoop(chatId, entrante.texto);
+        await enviarTextoWhatsApp(entrante.from, respuesta);
+    } catch (e: any) {
+        console.error('❌ [WHATSAPP] Error procesando el webhook:', e?.message || e);
+    }
+});
+
 // Start Express HTTP Server (prevents Render "No open ports detected" shutdown)
 app.listen(PORT, () => {
     console.log(`🌐 Web server listening on port ${PORT} for Render health checks.`);
     if (!process.env.EMAIL_ROUTE_TOKEN) {
         console.warn('⚠️ EMAIL_ROUTE_TOKEN no está definido: /email/declaracion y /notificaciones/despachar responden 503 hasta configurarlo.');
+    }
+    if (!whatsappConfigurado()) {
+        console.warn('⚠️ WhatsApp sin configurar (faltan WHATSAPP_TOKEN / WHATSAPP_PHONE_ID): /whatsapp/webhook queda inactivo.');
     }
 });
 

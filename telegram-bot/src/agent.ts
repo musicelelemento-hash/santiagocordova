@@ -3,7 +3,8 @@ import Groq from 'groq-sdk';
 import { OpenAI } from 'openai';
 import { getChatHistory, saveMessage, saveMemory, getMemories } from './database';
 import { searchEmails, sendEmail, getUnreadEmails, sendEmailWithAttachment } from './gmail';
-import { searchClient, updateClientData, getDatabaseSummary, getFinancialSummary, getDebtorClients, getUpcomingDeadlines, createClient, markPaymentAsPaid, markPaymentAsUnpaid, getCredentialStatus, detectTaxInconsistencies, deleteClient, createTask, completeTask, clearTasks, getClientsStatusReport, getClientField, quickUpdateClient, findClients, get_sri_credential, getCompanyObligations, downloadClientProofFile, setPrimaryPhone, setSignatureInfo, getMonthlyCollectionReport, prepareProofEmailForClient } from './database_ops';
+import { searchClient, updateClientData, getDatabaseSummary, getFinancialSummary, getDebtorClients, getUpcomingDeadlines, createClient, markPaymentAsPaid, markPaymentAsUnpaid, getCredentialStatus, detectTaxInconsistencies, deleteClient, createTask, completeTask, clearTasks, getClientsStatusReport, getClientField, quickUpdateClient, findClients, get_sri_credential, getCompanyObligations, downloadClientProofFile, setPrimaryPhone, setSignatureInfo, getMonthlyCollectionReport, prepareProofEmailForClient, getRenovacionesSummary, getLlenadoSummary } from './database_ops';
+import { enviarDocumentoWhatsApp } from './whatsapp';
 import { clearChatHistory } from './database';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { getGeminiApiKey, MODELS, modelosGemini, avisarErrorGemini } from './ai';
@@ -229,8 +230,13 @@ const availableTools: Record<string, (args: any, chatId: string) => Promise<stri
             const result = await downloadClientProofFile(ruc, period, type);
             if (!result) return "❌ No encontré ningún comprobante de declaración.";
             if (result.error) return `❌ Error: ${result.error}`;
-            
+
             const buffer = Buffer.from(result.contentBase64, 'base64');
+            if (chatId.startsWith('wa:')) {
+                const destino = chatId.slice(3);
+                await enviarDocumentoWhatsApp(destino, buffer, result.fileName, `📂 Comprobante de declaración oficial (${period})`);
+                return `✅ Comprobante *${result.fileName}* enviado por WhatsApp. Baku.`;
+            }
             await bot.api.sendDocument(chatId, new InputFile(buffer, result.fileName), {
                 caption: `📂 Comprobante de declaración oficial (${period}) enviado. Baku.`
             });
@@ -313,6 +319,9 @@ const availableTools: Record<string, (args: any, chatId: string) => Promise<stri
         return await createClient(args);
     },
     mark_payment_as_paid: async ({ ruc, type, period }: { ruc: string, type: 'IVA' | 'RENTA' | 'HONORARIOS', period?: string }, chatId: string) => {
+        if (chatId.startsWith('wa:')) {
+            return 'Esto necesita los botones del flujo de pago, que todavía no armé para WhatsApp. Hacelo por Telegram o desde la web por ahora. Baku.';
+        }
         const matches = await findClients(ruc, '*');
         if (matches.length === 0) return `❌ No encontré ningún cliente con "${ruc}". Baku.`;
         if (matches.length > 1) {
@@ -336,6 +345,9 @@ const availableTools: Record<string, (args: any, chatId: string) => Promise<stri
         return `He enviado las opciones interactivas de pago a la pantalla del usuario.`;
     },
     mark_declaration: async ({ ruc, type, period }: { ruc: string, type?: 'IVA' | 'RENTA', period?: string }, chatId: string) => {
+        if (chatId.startsWith('wa:')) {
+            return 'Esto necesita los botones del flujo de declaración, que todavía no armé para WhatsApp. Hacelo por Telegram o desde la web por ahora. Baku.';
+        }
         const matches = await findClients(ruc, '*');
         if (matches.length === 0) return `❌ No encontré ningún cliente con "${ruc}". Baku.`;
         if (matches.length > 1) {
@@ -599,6 +611,39 @@ _Baku._`;
             `Anulaciones: ${resumen.anulaciones.cantidad} cobrable(s) / ${resumen.anulaciones.incluidas} incluida(s) en cupo`;
 
         return `${resumen.texto}\n${linea}${aviso}`;
+    },
+
+    ver_renovaciones_criticas: async (args: any, chatId: string) => {
+        const r = await getRenovacionesSummary();
+        const planes = r.expiringPlans.length
+            ? r.expiringPlans.slice(0, 10).map((p: any) => `• ${p.name} (${p.software}): ${p.diffDays <= 0 ? '⚠️ VENCIDO' : `⏳ ${p.diffDays} días`}`).join('\n')
+            : '• Ninguno en riesgo.';
+        const firmas = r.expiringSignatures.length
+            ? r.expiringSignatures.slice(0, 10).map((s: any) => `• ${s.name}: ${s.diffDays <= 0 ? '⚠️ CADUCADA' : `⏳ ${s.diffDays} días`}`).join('\n')
+            : '• Todas al día.';
+        const certificados = r.expiringRucCerts.length
+            ? r.expiringRucCerts.slice(0, 10).map((c: any) => `• ${c.name}: ${c.status} (${c.ageDays}d desde emisión)`).join('\n')
+            : '• Todos vigentes.';
+        return `🔄 RENOVACIONES CRÍTICAS Y KYC\n\n` +
+            `💻 Planes de facturador por vencer (≤30d):\n${planes}\n\n` +
+            `🔐 Firmas electrónicas por vencer (≤30d):\n${firmas}\n\n` +
+            `📜 Certificados de RUC caducados/por renovar (>75d):\n${certificados}\n\n` +
+            `El certificado de RUC del SRI tiene validez oficial de 3 meses (90 días). Baku.`;
+    },
+
+    ver_resumen_llenado_facturas: async (args: any, chatId: string) => {
+        const l = await getLlenadoSummary();
+        const destacados = l.specialClients.length
+            ? '\n\nClientes destacados en el servicio:\n' + l.specialClients.map((c: any) => `• ${c.name}: ${c.mode}`).join('\n')
+            : '';
+        return `✍️ CENTRO DE LLENADO DE FACTURAS\n\n` +
+            `🌟 Combo $10/mes (decl + fac): ${l.comboCount} clientes\n` +
+            `📦 Pack $5/mes (hasta 5): ${l.pack5Count} clientes\n` +
+            `🎯 Por unidad ($2/fac): ${l.unitCount} clientes\n` +
+            `🗓️ Lote semestral: ${l.semestralCount} clientes\n` +
+            `🏛️ SRI gratuito/directo: ${l.freeCount} clientes\n\n` +
+            `💰 Ingreso mensual estimado: $${l.estimatedMonthlyRevenue.toFixed(2)} USD` +
+            destacados + `\n\nBaku.`;
     }
 };
 
@@ -722,7 +767,9 @@ const toolDefinitions = [
     { type: "function", function: { name: "set_primary_phone", description: "Establece un número de teléfono como el PRINCIPAL (el primero de la lista) para un cliente. Usar cuando Santiago diga 'pon este número como principal', 'actualiza el teléfono principal de...', etc.", parameters: { type: "object", properties: { identifier: { type: "string", description: "Nombre o RUC del cliente" }, phone: { type: "string", description: "El número de teléfono a establecer como principal" } }, required: ["identifier", "phone"] } } },
     { type: "function", function: { name: "set_signature_info", description: "Actualiza la información de firma electrónica de un cliente: clave de firma y/o fecha de caducidad. Usar cuando Santiago diga 'actualiza la firma de...', 'la firma de [cliente] vence el...', etc.", parameters: { type: "object", properties: { identifier: { type: "string", description: "Nombre o RUC del cliente" }, signaturePassword: { type: "string", description: "Nueva clave de la firma electrónica (opcional)" }, expirationDate: { type: "string", description: "Fecha de caducidad de la firma en formato YYYY-MM-DD (opcional)" } }, required: ["identifier"] } } },
     { type: "function", function: { name: "get_monthly_collection_report", description: "Genera un reporte completo de cobranza del mes actual: total recaudado, total pendiente, eficiencia y lista de deudores. Usar cuando Santiago pregunte '¿cuánto he cobrado?', 'dame el reporte de cobros del mes', 'quién me debe este mes', etc.", parameters: { type: "object", properties: {} } } },
-    { type: "function", function: { name: "consultar_cobros_pendientes", description: "Calcula cuánto tiene pendiente de cobro UN cliente: anulaciones de comprobantes sin facturar + meses de su plan mensual sin facturar. Usar cuando Santiago pregunte '¿cuánto tiene pendiente [cliente]?', '¿cuánto debe [cliente]?', 'cobros pendientes de [cliente]', '¿qué le falta pagar a [cliente]?' o '¿cuánto le tengo que facturar a [cliente]?'. Devuelve el total, los meses sin facturar (YYYY-MM) y las anulaciones cobrables/incluidas en el cupo.", parameters: { type: "object", properties: { ruc: { type: "string", description: "RUC del cliente (13 dígitos)" }, nombre: { type: "string", description: "Nombre del cliente (opcional, para mostrarlo en la respuesta)" } }, required: ["ruc"] } } }
+    { type: "function", function: { name: "consultar_cobros_pendientes", description: "Calcula cuánto tiene pendiente de cobro UN cliente: anulaciones de comprobantes sin facturar + meses de su plan mensual sin facturar. Usar cuando Santiago pregunte '¿cuánto tiene pendiente [cliente]?', '¿cuánto debe [cliente]?', 'cobros pendientes de [cliente]', '¿qué le falta pagar a [cliente]?' o '¿cuánto le tengo que facturar a [cliente]?'. Devuelve el total, los meses sin facturar (YYYY-MM) y las anulaciones cobrables/incluidas en el cupo.", parameters: { type: "object", properties: { ruc: { type: "string", description: "RUC del cliente (13 dígitos)" }, nombre: { type: "string", description: "Nombre del cliente (opcional, para mostrarlo en la respuesta)" } }, required: ["ruc"] } } },
+    { type: "function", function: { name: "ver_renovaciones_criticas", description: "Planes de facturador, firmas electrónicas y certificados de RUC por vencer o ya vencidos. Usar cuando pidan 'renovaciones', 'qué planes vencen', 'quién tiene que renovar', 'vencimientos de planes/firmas/certificados'.", parameters: { type: "object", properties: {} } } },
+    { type: "function", function: { name: "ver_resumen_llenado_facturas", description: "Resumen del servicio de llenado de facturas por cuenta del cliente: cuántos clientes en cada modalidad de cobro (combo, pack, por unidad, semestral, gratuito) e ingreso mensual estimado. Usar cuando pregunten por 'llenado de facturas', 'facturación por cuenta de', ingresos de ese servicio.", parameters: { type: "object", properties: {} } } }
 ];
 
 // Función para convertir herramientas de formato OpenAI/OpenRouter a la especificación nativa del SDK de Google (tipos en MAYÚSCULAS)
