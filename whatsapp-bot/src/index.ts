@@ -1,0 +1,1772 @@
+import http from 'http';
+import path from 'path';
+import dotenv from 'dotenv';
+import pino from 'pino';
+import qrcode from 'qrcode-terminal';
+import makeWASocket, {
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+  WASocket,
+} from '@whiskeysockets/baileys';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { formatearCatalogoParaPrompt } from './catalogo';
+import {
+  agregarAMemoria,
+  estaSilenciado,
+  obtenerHistorial,
+  reactivarChat,
+  silenciarChat,
+} from './memoria';
+
+dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../../telegram-bot/.env') });
+
+const SUPABASE_URL = String(process.env.SUPABASE_URL || '').trim();
+const SUPABASE_KEY = String(
+  process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY || ''
+).trim();
+const GEMINI_API_KEY = String(process.env.GEMINI_API_KEY || '').trim();
+const OPENROUTER_API_KEY = String(process.env.OPENROUTER_API_KEY || '').trim();
+const OPENROUTER_MODEL = String(
+  process.env.OPENROUTER_MODEL || 'openrouter/free'
+).trim();
+const R2_AUTH_KEY = String(process.env.R2_AUTH_KEY || '').trim();
+const PORT = Number(process.env.PORT || 3901);
+
+const PAUSA_ENTRE_ENVIOS_MS = 18_000;
+const INTERVALO_COLA_MS = 30_000;
+const COOLDOWN_IA_MS = 8_000;
+const MODELOS_GEMINI = ['gemini-flash-latest', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
+const MODELOS_OPENROUTER = [
+  OPENROUTER_MODEL,
+  'openrouter/free',
+  'meta-llama/llama-3.3-70b-instruct:free',
+];
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  console.error('❌ Faltan SUPABASE_URL o SUPABASE_SERVICE_KEY en .env');
+  process.exit(1);
+}
+
+const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY);
+const logger = pino({ level: process.env.BAILEYS_DEBUG === '1' ? 'debug' : 'silent' });
+const ultimoReplyPorChat = new Map<string, number>();
+const mensajesEnviadosPorBot = new Set<string>();
+const menuAdminActivo = new Map<string, number>();
+
+let sockActual: WASocket | null = null;
+let estaConectado = false;
+let despachando = false;
+let iniciandoSocket = false;
+let generacionSocket = 0;
+let desconexiones440 = 0;
+let timerReconexion: NodeJS.Timeout | null = null;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function normalizarTelefonoEcuador(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0') && digits.length === 10) return '593' + digits.slice(1);
+  return digits;
+}
+
+function ultimos9(raw: string): string {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length >= 9 ? d.slice(-9) : d;
+}
+
+function jidDesdeTelefono(tel: string): string {
+  return `${normalizarTelefonoEcuador(tel)}@s.whatsapp.net`;
+}
+
+// ---------------------------------------------------------------------------
+// LID: WhatsApp ya migró los chats a `@lid`. Comprobado el 08-dic-2026 con el
+// socket real: mandar a `...@lid` funciona, y mandar a `...@s.whatsapp.net`
+// devuelve `bad-request` en `assertSessions` (falla la consulta USync). Por eso
+// ANTES de mandar a un teléfono se resuelve su LID con `onWhatsApp()` y se
+// cachea; lo que ya viene como `@lid` (los mensajes entrantes) se usa tal cual.
+// ---------------------------------------------------------------------------
+const destinoPorNumero = new Map<string, { jid: string; ts: number }>();
+const numeroPorLid = new Map<string, string>();
+let guardadoMapaLidTimer: NodeJS.Timeout | null = null;
+const CACHE_DESTINO_MS = 12 * 60 * 60_000;
+
+function numeroDeJid(jid: string): string {
+  return String(jid || '')
+    .split('@')[0]
+    .split(':')[0]
+    .replace(/\D/g, '');
+}
+
+/** Guarda teléfono ↔ LID (se persiste para que un mensaje entrante de ese LID
+ *  se pueda identificar como cliente, incluso después de reiniciar el bot). */
+function recordarLid(numero: string, lid: string): void {
+  const base = String(lid || '').split('@')[0].split(':')[0];
+  const num = String(numero || '').replace(/\D/g, '');
+  if (!base || !num) return;
+  numeroPorLid.set(base, num);
+  destinoPorNumero.set(num, { jid: `${base}@lid`, ts: Date.now() });
+  if (guardadoMapaLidTimer) return;
+  guardadoMapaLidTimer = setTimeout(() => {
+    guardadoMapaLidTimer = null;
+    const obj: Record<string, string> = {};
+    for (const [lidBase, tel] of numeroPorLid) obj[tel] = lidBase;
+    supabase
+      .from('files')
+      .upsert({
+        id: 'whatsapp_lid_map',
+        content: JSON.stringify(obj),
+        updated_at: new Date().toISOString(),
+      })
+      .then(
+        () => undefined,
+        () => undefined
+      );
+  }, 10_000);
+}
+
+async function cargarMapaLid(): Promise<void> {
+  try {
+    const { data } = await supabase
+      .from('files')
+      .select('content')
+      .eq('id', 'whatsapp_lid_map')
+      .maybeSingle();
+    if (!data?.content) return;
+    const obj =
+      typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+    for (const [num, lid] of Object.entries(obj || {})) {
+      const base = String(lid || '').split('@')[0];
+      if (num && base) {
+        numeroPorLid.set(base, String(num));
+        destinoPorNumero.set(String(num), { jid: `${base}@lid`, ts: Date.now() });
+      }
+    }
+    if (numeroPorLid.size) {
+      console.log(`🗂️ [LID] Mapa teléfono↔LID cargado (${numeroPorLid.size}).`);
+    }
+  } catch {
+    // Sin mapa: se resuelve por onWhatsApp cuando haga falta.
+  }
+}
+
+async function resolverDestino(sock: WASocket, jid: string): Promise<string> {
+  const original = String(jid || '').trim();
+  if (!original) return original;
+  if (!original.endsWith('@s.whatsapp.net')) return original; // @lid, @g.us, etc.
+
+  const numero = numeroDeJid(original);
+  if (!numero) return original;
+
+  const cache = destinoPorNumero.get(numero);
+  if (cache && Date.now() - cache.ts < CACHE_DESTINO_MS) return cache.jid;
+
+  try {
+    const res: any[] = ((await (sock as any).onWhatsApp(
+      `${numero}@s.whatsapp.net`
+    )) || []) as any[];
+    const hit = res.find((r) => r && r.exists !== false);
+    if (hit?.lid) {
+      const lid = String(hit.lid).includes('@lid') ? String(hit.lid) : `${hit.lid}@lid`;
+      recordarLid(numero, lid);
+      return lid;
+    }
+    if (hit?.jid) return String(hit.jid);
+    if (Array.isArray(res) && res.length > 0 && res[0]?.exists === false) {
+      throw new Error(`El número ${numero} no está registrado en WhatsApp`);
+    }
+  } catch (e: any) {
+    console.warn(
+      `⚠️ [LID] No se pudo resolver el LID de ${numero}:`,
+      String(e?.message || e).slice(0, 100)
+    );
+  }
+  return original;
+}
+
+// Saludo según la hora REAL de envío (no la hora en que se encoló el aviso
+// en la extensión) — zona horaria de Ecuador fija, sin depender del reloj
+// del sistema donde corra este proceso (hoy una PC en Pasaje, mañana podría
+// ser un servidor en otro huso horario).
+function saludoPorHora(): string {
+  const hora = Number(
+    new Intl.DateTimeFormat('es-EC', {
+      timeZone: 'America/Guayaquil',
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date())
+  );
+  if (hora >= 5 && hora < 12) return 'Buenos días';
+  if (hora >= 12 && hora < 19) return 'Buenas tardes';
+  return 'Buenas noches';
+}
+
+function esConsultaContable(texto: string): boolean {
+  return /\b(iva|ruc|sri|declaraci[oó]n|declarar|impuesto|renta|rimpe|factura|facturaci[oó]n|anexo|firma|contab|contador|honorarios|precio|costo|cotiz|servicio|horario|requisitos|comprobante|pdf|retenci[oó]n|anular|renovar|plan|tarea|saldo|pago)\b/i.test(
+    texto
+  );
+}
+
+type TareaLite = {
+  id: string;
+  title?: string;
+  description?: string;
+  status?: string;
+  due_date?: string;
+  cost?: number;
+  advance_payment?: number;
+};
+
+type PlanLite = {
+  program_name?: string;
+  expiration_date?: string;
+  document_status?: string;
+  document_count?: number;
+  price?: number;
+};
+
+type ClienteLite = {
+  id: string;
+  ruc: string;
+  name?: string;
+  phones?: string[];
+  tax_profile?: { phones?: string[] } | null;
+  declaration_history?: Array<{
+    period?: string;
+    status?: string;
+    proof_file?: { url?: string } | null;
+    proofFile?: { url?: string } | null;
+    pdfUrl?: string;
+  }>;
+  tareasPendientes?: TareaLite[];
+  planFacturacion?: PlanLite | null;
+};
+
+async function leerConfigBot(): Promise<{
+  autoEnviarDesdeExtension: boolean;
+  pausaEnvios: boolean;
+}> {
+  try {
+    const { data } = await supabase
+      .from('files')
+      .select('content')
+      .eq('id', 'whatsapp_bot_config')
+      .maybeSingle();
+    if (data?.content) {
+      const parsed =
+        typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+      return {
+        autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
+        pausaEnvios: Boolean(parsed?.pausaEnvios),
+      };
+    }
+  } catch {
+    // Default seguro
+  }
+  return { autoEnviarDesdeExtension: false, pausaEnvios: false };
+}
+
+async function guardarConfigBot(parcial: {
+  autoEnviarDesdeExtension?: boolean;
+  pausaEnvios?: boolean;
+}): Promise<void> {
+  const actual = await leerConfigBot();
+  const next = {
+    ...actual,
+    ...parcial,
+    actualizadoEn: new Date().toISOString(),
+  };
+  await supabase.from('files').upsert({
+    id: 'whatsapp_bot_config',
+    content: JSON.stringify(next),
+    updated_at: new Date().toISOString(),
+  });
+}
+
+async function buscarClientePorTelefono(telefono: string): Promise<ClienteLite | null> {
+  const clave9 = ultimos9(telefono);
+  if (clave9.length < 9) return null;
+
+  const { data, error } = await supabase
+    .from('clients')
+    .select('id,ruc,name,phones,tax_profile,declaration_history')
+    .limit(500);
+
+  if (error || !Array.isArray(data)) return null;
+  let encontrado: ClienteLite | null = null;
+  for (const c of data as ClienteLite[]) {
+    const lista = [
+      ...(Array.isArray(c.phones) ? c.phones : []),
+      ...(Array.isArray(c.tax_profile?.phones) ? c.tax_profile!.phones! : []),
+    ];
+    if (lista.some((p) => ultimos9(p) === clave9)) {
+      encontrado = c;
+      break;
+    }
+  }
+  if (!encontrado) return null;
+
+  const [{ data: tareas }, { data: planes }] = await Promise.all([
+    supabase
+      .from('tasks')
+      .select('id,title,description,status,due_date,cost,advance_payment')
+      .eq('client_id', encontrado.id)
+      .limit(20),
+    supabase
+      .from('billing_plans')
+      .select('program_name,expiration_date,document_status,document_count,price')
+      .eq('client_id', encontrado.id)
+      .limit(1),
+  ]);
+
+  encontrado.tareasPendientes = Array.isArray(tareas)
+    ? (tareas as TareaLite[]).filter(
+        (t) => !/completad|pagad|cerrad|listo|done/i.test(String(t.status || ''))
+      )
+    : [];
+  encontrado.planFacturacion =
+    Array.isArray(planes) && planes.length > 0 ? (planes[0] as PlanLite) : null;
+
+  return encontrado;
+}
+
+type PdfListo = { buffer: Buffer; filename: string };
+
+const MESES_ES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+/** `2026-10` → «octubre 2026»; `2026-S1` → «primer semestre 2026». */
+function nombrePeriodoLegible(periodo: string): string {
+  const p = String(periodo || '').trim();
+  const mensual = p.match(/^(\d{4})-(\d{2})$/);
+  if (mensual) {
+    const mes = Number(mensual[2]);
+    if (mes >= 1 && mes <= 12) return `${MESES_ES[mes - 1]} ${mensual[1]}`;
+  }
+  const semestral = p.match(/^(\d{4})-S(\d)$/i);
+  if (semestral) {
+    return `${semestral[2] === '1' ? 'primer' : 'segundo'} semestre ${semestral[1]}`;
+  }
+  return p;
+}
+
+/**
+ * El comprobante puede venir embebido en `proof_file.content` como data URI
+ * base64 (608 declaraciones de la base real están así) y no sólo como URL
+ * pública en R2. Antes el bot sólo miraba `.url` y mandaba el aviso SIN PDF.
+ */
+function pdfDesdeDataUri(valor: string): Buffer | null {
+  const s = String(valor || '').trim();
+  if (!/^data:application\/pdf;base64,/i.test(s)) return null;
+  const coma = s.indexOf(',');
+  if (coma < 0) return null;
+  try {
+    const buf = Buffer.from(s.slice(coma + 1), 'base64');
+    if (buf.length < 1000) return null;
+    if (buf.subarray(0, 4).toString('latin1') !== '%PDF') return null;
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+async function bajarPdfPorUrl(url: string): Promise<Buffer | null> {
+  const limpia = String(url || '').trim();
+  if (!limpia) return null;
+  const desdeData = pdfDesdeDataUri(limpia);
+  if (desdeData) return desdeData;
+  if (!/^https?:\/\//i.test(limpia)) return null;
+  try {
+    const headers: Record<string, string> = {};
+    if (R2_AUTH_KEY && limpia.includes('workers.dev/files/')) {
+      headers['X-Custom-Auth'] = R2_AUTH_KEY;
+    }
+    const res = await fetch(limpia, { headers });
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    if (!arr || arr.byteLength < 1000) return null;
+    const buf = Buffer.from(arr);
+    if (buf.subarray(0, 4).toString('latin1') !== '%PDF') return null;
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+function urlDeDeclaracion(decl: any): string {
+  return String(decl?.proof_file?.url || decl?.proofFile?.url || decl?.pdfUrl || '').trim();
+}
+
+function contenidoDeDeclaracion(decl: any): string {
+  return String(decl?.proof_file?.content || decl?.proofFile?.content || '').trim();
+}
+
+async function historialDeCliente(ruc: string): Promise<any[]> {
+  const { data } = await supabase
+    .from('clients')
+    .select('declaration_history')
+    .eq('ruc', ruc)
+    .maybeSingle();
+  const hist = (data as any)?.declaration_history;
+  return Array.isArray(hist) ? hist : [];
+}
+
+async function descargarPdfDeclaracion(
+  ruc: string,
+  periodo: string | null,
+  urlDirecta?: string
+): Promise<PdfListo | null> {
+  const declaraciones = await historialDeCliente(ruc);
+  const decl = periodo
+    ? declaraciones.find((d: any) => String(d?.period || '') === String(periodo))
+    : declaraciones[declaraciones.length - 1];
+
+  const filename = `Declaracion_IVA_${ruc}_${
+    periodo || decl?.period || 'comprobante'
+  }.pdf`;
+
+  // 1) Base64 embebido: no depende de red ni de permisos de R2.
+  const desdeContenido = pdfDesdeDataUri(contenidoDeDeclaracion(decl));
+  if (desdeContenido) return { buffer: desdeContenido, filename };
+
+  // 2) Si no, la URL pública (R2 / Supabase Storage), o la que venga en metadata.
+  for (const url of [String(urlDirecta || '').trim(), urlDeDeclaracion(decl)]) {
+    const buffer = await bajarPdfPorUrl(url);
+    if (buffer) return { buffer, filename };
+  }
+  return null;
+}
+
+async function analizarComprobanteBancario(
+  imgBuffer: Buffer,
+  mimeType: string
+): Promise<string | null> {
+  const b64 = imgBuffer.toString('base64');
+  const prompt =
+    'Analiza esta imagen. Si es un comprobante de pago o transferencia bancaria en Ecuador, extrae en máximo 4 líneas: Banco, Monto ($), Fecha y N° de comprobante/referencia. Si NO es un comprobante de pago, responde exactamente: NO_ES_PAGO';
+
+  if (GEMINI_API_KEY) {
+    for (const modelo of MODELOS_GEMINI) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-goog-api-key': GEMINI_API_KEY,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { text: prompt },
+                    { inlineData: { mimeType: mimeType || 'image/jpeg', data: b64 } },
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.1, maxOutputTokens: 200 },
+            }),
+          }
+        );
+        if (!res.ok) continue;
+        const data = (await res.json()) as any;
+        const txt =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => p?.text || '')
+            .join('')
+            .trim() || '';
+        if (txt) return txt;
+      } catch {
+        // Siguiente modelo
+      }
+    }
+  }
+
+  if (OPENROUTER_API_KEY) {
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'openrouter/free',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${mimeType || 'image/jpeg'};base64,${b64}` },
+                },
+              ],
+            },
+          ],
+          max_tokens: 200,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const txt = String(data?.choices?.[0]?.message?.content || '').trim();
+        if (txt) return txt;
+      }
+    } catch {
+      // Sin visión disponible
+    }
+  }
+
+  return null;
+}
+
+async function enviarSeguro(
+  sock: WASocket,
+  jid: string,
+  contenido: Parameters<WASocket['sendMessage']>[1]
+): Promise<void> {
+  const destino = await resolverDestino(sock, jid);
+  let enviado: any;
+  try {
+    enviado = await sock.sendMessage(destino, contenido);
+  } catch (e) {
+    // Si el destino salió de la caché y falló, se olvida para reintentar limpio.
+    if (destino !== jid) destinoPorNumero.delete(numeroDeJid(jid));
+    throw e;
+  }
+  if (enviado?.key?.id) {
+    mensajesEnviadosPorBot.add(enviado.key.id);
+    setTimeout(() => mensajesEnviadosPorBot.delete(enviado.key.id!), 60_000);
+  }
+}
+
+function resumirContextoCliente(cliente: ClienteLite | null): string {
+  if (!cliente) return 'Contacto nuevo (no está aún en tu cartera de clientes).';
+
+  const ultimaDecl = Array.isArray(cliente.declaration_history)
+    ? cliente.declaration_history[cliente.declaration_history.length - 1]
+    : null;
+
+  const partes: string[] = [
+    `Cliente identificado: ${cliente.name || cliente.ruc} (RUC ${cliente.ruc}).`,
+    ultimaDecl
+      ? `Última declaración: período ${ultimaDecl.period || 'N/D'}, estado ${ultimaDecl.status || 'Realizada'}.`
+      : 'Sin declaraciones recientes registradas.',
+  ];
+
+  if (cliente.planFacturacion) {
+    const p = cliente.planFacturacion;
+    partes.push(
+      `Plan de facturación: ${p.program_name || 'N/D'}, vence: ${p.expiration_date || 'N/D'}, estado: ${p.document_status || 'N/D'}, docs: ${p.document_count ?? 'N/D'}, valor: $${Number(p.price || 0).toFixed(2)}.`
+    );
+  }
+
+  if (cliente.tareasPendientes && cliente.tareasPendientes.length > 0) {
+    const lista = cliente.tareasPendientes.slice(0, 6).map((t) => {
+      const saldo = Math.max(0, Number(t.cost || 0) - Number(t.advance_payment || 0));
+      return `- ${t.title || 'Tarea'} [${t.status || 'Pendiente'}]${saldo > 0 ? ` (saldo por pagar: $${saldo.toFixed(2)})` : ''}`;
+    });
+    partes.push(`Tareas pendientes en gestión interna:\n${lista.join('\n')}`);
+  } else {
+    partes.push('Sin tareas ni saldos pendientes en gestión interna.');
+  }
+
+  return partes.join('\n');
+}
+
+async function responderConIA(
+  jid: string,
+  textoUsuario: string,
+  cliente: ClienteLite | null,
+  nombreWhatsApp: string
+): Promise<string> {
+  const saludo = cliente?.name || nombreWhatsApp || '';
+  const fallback =
+    `Hola${saludo ? ` ${saludo}` : ''}, gracias por escribir a Soluciones Contables Pro. ` +
+    `Nuestro horario es de lunes a viernes de 08:30 a 17:30. En breve revisaremos tu mensaje.`;
+
+  const systemPrompt = `Eres el asistente de WhatsApp de ${formatearCatalogoParaPrompt()}
+
+REGLAS DE RESPUESTA:
+- Responde en español, amable, directo y claro (máximo 5 líneas).
+- Si preguntan precios, usa los precios referenciales del catálogo y pide su RUC o régimen para dar un valor exacto.
+- Si el cliente tiene tareas pendientes, saldos por pagar o vencimiento de plan de facturación en su ficha, infórmale con claridad solo lo suyo.
+- Nunca reveles contraseñas ni claves del SRI, ni inventes valores de impuestos o confirmes pagos por tu cuenta.
+
+${resumirContextoCliente(cliente)}`;
+
+  const historial = obtenerHistorial(jid);
+
+  if (OPENROUTER_API_KEY) {
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...historial.map((m) => ({
+        role: m.rol === 'model' ? 'assistant' : 'user',
+        content: m.texto,
+      })),
+      { role: 'user', content: textoUsuario },
+    ];
+    for (const model of MODELOS_OPENROUTER) {
+      if (!model) continue;
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://santiagocordova.com',
+            'X-Title': 'Soluciones Contables Pro WhatsApp',
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: 0.4,
+            max_tokens: 320,
+          }),
+        });
+        if (!res.ok) continue;
+        const data = (await res.json()) as any;
+        const text = String(data?.choices?.[0]?.message?.content || '').trim();
+        if (text) return text;
+      } catch {
+        // Siguiente modelo OpenRouter
+      }
+    }
+  }
+
+  if (GEMINI_API_KEY) {
+    const contents = [
+      ...historial.map((m) => ({ role: m.rol, parts: [{ text: m.texto }] })),
+      { role: 'user', parts: [{ text: textoUsuario }] },
+    ];
+    for (const modelo of MODELOS_GEMINI) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-goog-api-key': GEMINI_API_KEY,
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { temperature: 0.4, maxOutputTokens: 320 },
+            }),
+          }
+        );
+        if (!res.ok) continue;
+        const data = (await res.json()) as any;
+        const text =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p: any) => p?.text || '')
+            .join('')
+            .trim() || '';
+        if (text) return text;
+      } catch {
+        // Siguiente modelo Gemini
+      }
+    }
+  }
+
+  return fallback;
+}
+
+async function registrarAvisoDePago(
+  cliente: ClienteLite | null,
+  telefono: string,
+  detalle: string
+): Promise<void> {
+  await supabase.from('notifications').insert({
+    ruc: cliente?.ruc || 'SIN_RUC',
+    cliente_nombre: cliente?.name || telefono,
+    canal: 'nota',
+    tipo: 'pago',
+    destinatario: normalizarTelefonoEcuador(telefono),
+    asunto: 'Aviso de pago recibido por WhatsApp',
+    cuerpo: detalle.slice(0, 900),
+    estado: 'pendiente',
+    metadata: { source: 'whatsapp_bot_qr', telefono: normalizarTelefonoEcuador(telefono) },
+  });
+}
+
+async function crearTareaDesdeWhatsApp(
+  cliente: ClienteLite,
+  titulo: string,
+  descripcion: string
+): Promise<void> {
+  await supabase.from('tasks').insert({
+    id: `wa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    client_id: cliente.id,
+    title: titulo.slice(0, 120),
+    description: `[WhatsApp] ${descripcion.slice(0, 500)}`,
+    due_date: new Date().toISOString().slice(0, 10),
+    status: 'Pendiente',
+    cost: 0,
+    advance_payment: 0,
+  });
+}
+
+async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Promise<boolean> {
+  const esMenu = /^!?men[uú]$/i.test(texto);
+  const enMenu = (menuAdminActivo.get(jid) || 0) > Date.now() - 180_000;
+  const esBuscar = texto.match(/^!buscar\s+(.+)$/i);
+
+  if (esMenu) {
+    menuAdminActivo.set(jid, Date.now());
+    await enviarSeguro(sock, jid, {
+      text: [
+        '🧭 *MENÚ ADMIN — WHATSAPP PRO*',
+        'Responde con el número de opción:',
+        '',
+        '*1* · Resumen de hoy (PDFs por aprobar, cola, enviados)',
+        '*2* · Ver avisos de pago pendientes',
+        '*3* · Ver tareas pendientes de la web',
+        '*4* · Cómo buscar cliente (`!buscar nombre o RUC`)',
+        '*5* · Pausar / Reanudar envío automático de PDFs',
+      ].join('\n'),
+    });
+    return true;
+  }
+
+  if (esBuscar) {
+    const q = esBuscar[1].trim().toLowerCase();
+    const { data } = await supabase
+      .from('clients')
+      .select('ruc,name,phones,declaration_history')
+      .limit(500);
+    const hits = (Array.isArray(data) ? data : []).filter(
+      (c: any) =>
+        String(c.ruc || '').includes(q) ||
+        String(c.name || '').toLowerCase().includes(q)
+    );
+    if (!hits.length) {
+      await enviarSeguro(sock, jid, { text: `🔍 Sin coincidencias para "${esBuscar[1]}".` });
+      return true;
+    }
+    const lineas = hits.slice(0, 5).map((c: any) => {
+      const tel = Array.isArray(c.phones) && c.phones[0] ? c.phones[0] : 'Sin tel';
+      const hist = Array.isArray(c.declaration_history) ? c.declaration_history : [];
+      const ult = hist[hist.length - 1];
+      return `• *${c.name || c.ruc}* (${c.ruc})\n  📱 ${tel} · Última: ${ult?.period || 'N/D'}`;
+    });
+    await enviarSeguro(sock, jid, { text: lineas.join('\n\n') });
+    return true;
+  }
+
+  if (!enMenu || !/^[1-5]$/.test(texto)) return false;
+
+  if (texto === '1') {
+    const [{ data: notifs }, cfg] = await Promise.all([
+      supabase.from('notifications').select('estado').eq('canal', 'whatsapp').limit(300),
+      leerConfigBot(),
+    ]);
+    const rows = Array.isArray(notifs) ? notifs : [];
+    const cPorAprobar = rows.filter((r: any) => r.estado === 'por_aprobar').length;
+    const cPend = rows.filter((r: any) => r.estado === 'pendiente').length;
+    const cEnv = rows.filter((r: any) => r.estado === 'enviado').length;
+    const cFall = rows.filter((r: any) => r.estado === 'fallido').length;
+    await enviarSeguro(sock, jid, {
+      text: [
+        '📊 *RESUMEN WHATSAPP*',
+        `• Por aprobar en web: ${cPorAprobar}`,
+        `• En cola saliendo: ${cPend}`,
+        `• Enviados: ${cEnv}`,
+        `• Fallidos: ${cFall}`,
+        `• Estado del despachador: ${cfg.pausaEnvios ? '⏸ PAUSADO' : '▶ ACTIVO'}`,
+        `• Auto-envío extensión: ${cfg.autoEnviarDesdeExtension ? 'ON' : 'APROBACIÓN 1-CLIC'}`,
+      ].join('\n'),
+    });
+    return true;
+  }
+
+  if (texto === '2') {
+    const { data } = await supabase
+      .from('notifications')
+      .select('cliente_nombre,ruc,cuerpo')
+      .eq('canal', 'nota')
+      .eq('tipo', 'pago')
+      .eq('estado', 'pendiente')
+      .order('created_at', { ascending: false })
+      .limit(6);
+    const rows = Array.isArray(data) ? data : [];
+    if (!rows.length) {
+      await enviarSeguro(sock, jid, { text: '✅ No hay avisos de pago pendientes por revisar.' });
+      return true;
+    }
+    await enviarSeguro(sock, jid, {
+      text:
+        '💳 *AVISOS DE PAGO PENDIENTES*\n\n' +
+        rows
+          .map((r: any) => `• *${r.cliente_nombre || r.ruc}*\n  ${String(r.cuerpo || '').slice(0, 140)}`)
+          .join('\n\n'),
+    });
+    return true;
+  }
+
+  if (texto === '3') {
+    const { data } = await supabase
+      .from('tasks')
+      .select('title,status,due_date')
+      .limit(20);
+    const pend = (Array.isArray(data) ? data : [])
+      .filter((t: any) => !/completad|pagad|cerrad|listo|done/i.test(String(t.status || '')))
+      .slice(0, 8);
+    await enviarSeguro(sock, jid, {
+      text: pend.length
+        ? '📝 *TAREAS PENDIENTES*\n\n' +
+          pend.map((t: any) => `• ${t.title} (${t.status || 'Pendiente'})`).join('\n')
+        : '✅ Sin tareas pendientes.',
+    });
+    return true;
+  }
+
+  if (texto === '4') {
+    await enviarSeguro(sock, jid, {
+      text: '🔍 Escribe `!buscar nombre` o `!buscar 070...` (RUC) para ver los datos de un cliente.',
+    });
+    return true;
+  }
+
+  if (texto === '5') {
+    const cfg = await leerConfigBot();
+    const nuevaPausa = !cfg.pausaEnvios;
+    await guardarConfigBot({ pausaEnvios: nuevaPausa });
+    await enviarSeguro(sock, jid, {
+      text: nuevaPausa
+        ? '⏸ Cola de envíos de PDF *PAUSADA*. Puedes reanudarla con `menu` → `5` o desde la web.'
+        : '▶ Cola de envíos de PDF *REACTIVADA*.',
+    });
+    return true;
+  }
+
+  return false;
+}
+
+async function procesarColaWhatsApp(): Promise<void> {
+  if (!estaConectado || !sockActual || despachando) return;
+  despachando = true;
+  try {
+    const cfg = await leerConfigBot();
+    if (cfg.pausaEnvios) return;
+
+    const ahora = new Date().toISOString();
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id,ruc,cliente_nombre,canal,tipo,destinatario,cuerpo,estado,periodo,metadata')
+      .eq('canal', 'whatsapp')
+      .or(`estado.eq.pendiente,and(estado.eq.programado,programada_para.lte.${ahora})`)
+      .order('created_at', { ascending: true })
+      .limit(5);
+
+    if (error || !Array.isArray(data) || data.length === 0) return;
+
+    for (const n of data as any[]) {
+      if (!estaConectado || !sockActual) break;
+      const destino = normalizarTelefonoEcuador(n.destinatario || '');
+      if (destino.length < 10) {
+        await supabase
+          .from('notifications')
+          .update({ estado: 'fallido', error: 'Teléfono inválido o vacío' })
+          .eq('id', n.id);
+        continue;
+      }
+
+      const jid = jidDesdeTelefono(destino);
+      try {
+        const pdfUrl =
+          typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined;
+        const pdf =
+          n.tipo === 'declaracion' || pdfUrl
+            ? await descargarPdfDeclaracion(n.ruc, n.periodo || null, pdfUrl)
+            : null;
+
+        if (pdf) {
+          await enviarSeguro(sockActual, jid, {
+            document: pdf.buffer,
+            mimetype: 'application/pdf',
+            fileName: pdf.filename,
+            caption: String(n.cuerpo || '').trim() || undefined,
+          });
+        } else {
+          await enviarSeguro(sockActual, jid, {
+            text:
+              String(n.cuerpo || '').trim() ||
+              'Notificación de Soluciones Contables Pro.',
+          });
+        }
+
+        await supabase
+          .from('notifications')
+          .update({
+            estado: 'enviado',
+            enviada_en: new Date().toISOString(),
+            error: null,
+          })
+          .eq('id', n.id);
+
+        // `clients.is_notified_whatsapp` / `notified_whatsapp_at` NO existen en
+        // la base (42703): la marca de "avisado" se lee de esta misma tabla
+        // (`notifications`, estado `enviado` + `enviada_en`). La pantalla de
+        // Notificaciones de la web la deriva de acá — no de la ficha.
+
+        console.log(
+          `✅ Enviado a ${n.cliente_nombre || destino}${pdf ? ' (con PDF)' : ''}`
+        );
+      } catch (err: any) {
+        await supabase
+          .from('notifications')
+          .update({
+            estado: 'fallido',
+            error: String(err?.message || 'Error al enviar por WhatsApp').slice(0, 250),
+          })
+          .eq('id', n.id);
+        console.warn(`⚠️ Falló envío a ${destino}:`, err?.message);
+      }
+
+      await sleep(PAUSA_ENTRE_ENVIOS_MS);
+    }
+  } finally {
+    despachando = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Notificaciones de declaraciones: encolado propio + correo.
+//
+// ¿Por qué el bot encola y no la extensión? Porque `notifications` tiene RLS
+// sólo para `authenticated` y la extensión escribe con la llave ANON: probado
+// contra la base real devuelve 401 / 42501 "permission denied for table
+// notifications". Así que la cola estaba SIEMPRE vacía. El bot usa la service
+// key y lee `clients.declaration_history` (que la extensión sí puede guardar):
+// por cada declaración nueva con comprobante encola su aviso, SIN reenviar el
+// histórico (marca de agua en el doc `files`/`whatsapp_notif_watermark`).
+// ---------------------------------------------------------------------------
+
+const RESEND_API_KEY = String(process.env.RESEND_API_KEY || '').trim();
+const RESEND_FROM = String(process.env.RESEND_FROM || '').trim();
+const RESEND_FROM_FALLBACK = String(process.env.RESEND_FROM_FALLBACK || '').trim();
+const RESEND_REPLY_TO = String(process.env.RESEND_REPLY_TO || '').trim();
+
+const WATERMARK_DOC_ID = 'whatsapp_notif_watermark';
+const RECONCILIAR_MAX_POR_VUELTA = 8;
+
+let reconciliando = false;
+let despachandoEmail = false;
+let emailAvisadoSinClave = false;
+let ultimaReconciliacion: {
+  cuando: string | null;
+  revisadas: number;
+  encoladas: number;
+  watermark: string | null;
+} = { cuando: null, revisadas: 0, encoladas: 0, watermark: null };
+
+// Resend: si el dominio del remitente no está verificado, el correo a clientes
+// NO sale (onboarding@resend.dev sólo puede escribirle al dueño de la cuenta).
+// Se comprueba una vez y se publica el estado para la pantalla de Notificaciones.
+let estadoResend: { operativo: boolean; motivo: string } = {
+  operativo: false,
+  motivo: 'sin comprobar',
+};
+let resendAvisado = false;
+
+async function comprobarResend(): Promise<void> {
+  if (!RESEND_API_KEY) {
+    estadoResend = { operativo: false, motivo: 'falta RESEND_API_KEY en el .env' };
+    return;
+  }
+  try {
+    const res = await fetch('https://api.resend.com/domains', {
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}` },
+    });
+    if (!res.ok) {
+      estadoResend = { operativo: false, motivo: `Resend respondió ${res.status}` };
+      return;
+    }
+    const data: any = await res.json();
+    const dominios: any[] = Array.isArray(data?.data) ? data.data : [];
+    const remitente = (RESEND_FROM.match(/@([^>\s]+)/) || [])[1] || '';
+    const dom = dominios.find((d) => remitente.endsWith(String(d?.name || '')));
+    if (dom && dom.status === 'verified') {
+      estadoResend = { operativo: true, motivo: `dominio ${dom.name} verificado` };
+    } else if (dom) {
+      estadoResend = {
+        operativo: false,
+        motivo: `dominio ${dom.name} en estado "${dom.status}" (Resend exige "verified")`,
+      };
+    } else {
+      estadoResend = { operativo: false, motivo: 'ningún dominio verificado en Resend' };
+    }
+  } catch (e: any) {
+    estadoResend = {
+      operativo: false,
+      motivo: `no se pudo consultar Resend: ${String(e?.message || e).slice(0, 90)}`,
+    };
+  }
+}
+
+async function publicarEstadoCanales(): Promise<void> {
+  try {
+    await supabase.from('files').upsert({
+      id: 'notif_canales_estado',
+      content: JSON.stringify({
+        email: { ...estadoResend },
+        whatsapp: {
+          operativo: estaConectado,
+          detalle: estaConectado ? 'sesión de WhatsApp conectada' : 'sin conexión',
+        },
+        actualizadoEn: new Date().toISOString(),
+      }),
+      updated_at: new Date().toISOString(),
+    });
+  } catch {
+    // La pantalla lo muestra como "sin datos"; no es crítico.
+  }
+}
+
+/** El saludo que pide Santiago: «ya se hizo tu declaración, acá va el PDF». */
+function plantillaDeclaracionPresentada(nombre: string, periodo: string): string {
+  const saludo = nombre ? `¡Hola ${nombre}!` : '¡Hola!';
+  return [
+    `${saludo} 👋`,
+    '',
+    `Tu declaración de IVA de ${nombrePeriodoLegible(periodo)} ya fue presentada ante el SRI. Te adjunto el comprobante oficial en PDF para tu archivo.`,
+    '',
+    'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
+    '',
+    'Saludos cordiales,',
+    'Soluciones Contables Pro',
+  ].join('\n');
+}
+
+function telefonoNormalizadoDeCliente(cliente: any): string {
+  const lista = [
+    ...(Array.isArray(cliente?.phones) ? cliente.phones : []),
+    ...(Array.isArray(cliente?.tax_profile?.phones) ? cliente.tax_profile.phones : []),
+  ];
+  for (const p of lista) {
+    const d = normalizarTelefonoEcuador(String(p || ''));
+    if (d.length >= 12) return d; // 593 + 9 dígitos
+  }
+  return '';
+}
+
+function emailDeCliente(cliente: any): string {
+  const e = String(cliente?.email || '').trim();
+  return /@/.test(e) ? e : '';
+}
+
+async function leerMarcaDeAgua(): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from('files')
+      .select('content')
+      .eq('id', WATERMARK_DOC_ID)
+      .maybeSingle();
+    if (!data?.content) return null;
+    const parsed =
+      typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+    const desde = String(parsed?.desde || '').trim();
+    return desde || null;
+  } catch {
+    return null;
+  }
+}
+
+async function guardarMarcaDeAgua(desde: string): Promise<void> {
+  await supabase.from('files').upsert({
+    id: WATERMARK_DOC_ID,
+    content: JSON.stringify({ desde, actualizadoEn: new Date().toISOString() }),
+    updated_at: new Date().toISOString(),
+  });
+}
+
+async function yaExisteAviso(
+  ruc: string,
+  periodo: string,
+  canal: 'whatsapp' | 'email'
+): Promise<boolean> {
+  const { data } = await supabase
+    .from('notifications')
+    .select('id')
+    .eq('ruc', ruc)
+    .eq('periodo', periodo)
+    .eq('tipo', 'declaracion')
+    .eq('canal', canal)
+    .limit(1);
+  return Array.isArray(data) && data.length > 0;
+}
+
+async function reconciliarDeclaracionesAVisos(): Promise<void> {
+  if (reconciliando) return;
+  reconciliando = true;
+  try {
+    const cfg = await leerConfigBot();
+    const marca = await leerMarcaDeAgua();
+    if (!marca) {
+      const ahora = new Date().toISOString();
+      await guardarMarcaDeAgua(ahora);
+      ultimaReconciliacion = {
+        cuando: ahora,
+        revisadas: 0,
+        encoladas: 0,
+        watermark: ahora,
+      };
+      console.log(
+        `📌 [NOTIF] Primer arranque del reconciliador: marca de agua en ${ahora} (no se reenvía el histórico).`
+      );
+      return;
+    }
+
+    const desdeMs = Date.parse(marca) || 0;
+    const { data: clientes, error } = await supabase
+      .from('clients')
+      .select('ruc,name,phones,email,declaration_history')
+      .limit(1000);
+    if (error || !Array.isArray(clientes)) {
+      console.warn('⚠️ [NOTIF] No se pudo leer clients para reconciliar:', error?.message);
+      return;
+    }
+
+    type Candidato = {
+      ruc: string;
+      nombre: string;
+      periodo: string;
+      ts: number;
+      pdfUrl: string;
+      tel: string;
+      email: string;
+    };
+
+    const candidatos: Candidato[] = [];
+    for (const c of clientes as any[]) {
+      const hist = Array.isArray(c.declaration_history) ? c.declaration_history : [];
+      for (const d of hist) {
+        const periodo = String(d?.period || '').trim();
+        if (!periodo) continue;
+        const ts =
+          Date.parse(String(d?.updatedAt || d?.declaredAt || d?.created_at || '')) || 0;
+        if (!ts || ts <= desdeMs) continue;
+        const pdfUrl = urlDeDeclaracion(d);
+        const tienePdf = Boolean(pdfUrl) || Boolean(pdfDesdeDataUri(contenidoDeDeclaracion(d)));
+        if (!tienePdf) continue;
+        if (/por_pagar|inconsisten/i.test(String(d?.status || ''))) continue;
+        const tel = telefonoNormalizadoDeCliente(c);
+        const email = emailDeCliente(c);
+        if (!tel && !email) continue;
+        candidatos.push({
+          ruc: String(c.ruc || ''),
+          nombre: String(c.name || ''),
+          periodo,
+          ts,
+          pdfUrl,
+          tel,
+          email,
+        });
+      }
+    }
+
+    candidatos.sort((a, b) => a.ts - b.ts);
+    const elegidos = candidatos.slice(0, RECONCILIAR_MAX_POR_VUELTA);
+
+    let encoladas = 0;
+    let maxTs = desdeMs;
+    for (const cand of elegidos) {
+      try {
+        const estado = cfg.autoEnviarDesdeExtension ? 'pendiente' : 'programado';
+        const metadata = {
+          pdfUrl: cand.pdfUrl || null,
+          source: 'bot_reconciliador',
+          pendienteAprobacion: !cfg.autoEnviarDesdeExtension,
+        };
+        if (cand.tel && !(await yaExisteAviso(cand.ruc, cand.periodo, 'whatsapp'))) {
+          await supabase.from('notifications').insert({
+            ruc: cand.ruc,
+            cliente_nombre: cand.nombre || null,
+            canal: 'whatsapp',
+            tipo: 'declaracion',
+            destinatario: cand.tel,
+            asunto: `Declaración de IVA ${cand.periodo}`,
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo),
+            periodo: cand.periodo,
+            estado,
+            programada_para: null,
+            metadata,
+          });
+          encoladas++;
+        }
+        if (cand.email && estadoResend.operativo && !(await yaExisteAviso(cand.ruc, cand.periodo, 'email'))) {
+          await supabase.from('notifications').insert({
+            ruc: cand.ruc,
+            cliente_nombre: cand.nombre || null,
+            canal: 'email',
+            tipo: 'declaracion',
+            destinatario: cand.email,
+            asunto: `Declaración de IVA de ${nombrePeriodoLegible(cand.periodo)} presentada`,
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo),
+            periodo: cand.periodo,
+            estado,
+            programada_para: null,
+            metadata,
+          });
+          encoladas++;
+        }
+        if (cand.ts > maxTs) maxTs = cand.ts;
+      } catch (e: any) {
+        console.warn(
+          `⚠️ [NOTIF] No se pudo encolar ${cand.ruc} ${cand.periodo}:`,
+          String(e?.message || e).slice(0, 160)
+        );
+      }
+    }
+
+    const nuevoDesde = new Date(Math.max(maxTs, desdeMs)).toISOString();
+    if (nuevoDesde !== marca) await guardarMarcaDeAgua(nuevoDesde);
+    ultimaReconciliacion = {
+      cuando: new Date().toISOString(),
+      revisadas: candidatos.length,
+      encoladas,
+      watermark: nuevoDesde,
+    };
+    void publicarEstadoCanales();
+    if (encoladas) {
+      console.log(
+        `📨 [NOTIF] Reconciliador encoló ${encoladas} aviso(s) de ${elegidos.length} declaración(es) nuevas.`
+      );
+    }
+  } finally {
+    reconciliando = false;
+  }
+}
+
+async function enviarEmailResend(
+  to: string,
+  subject: string,
+  text: string,
+  adjunto: PdfListo | null,
+  from: string
+): Promise<void> {
+  const cuerpo: Record<string, unknown> = { from, to: [to], subject, text };
+  if (RESEND_REPLY_TO) cuerpo.reply_to = RESEND_REPLY_TO;
+  if (adjunto) {
+    cuerpo.attachments = [
+      { filename: adjunto.filename, content: adjunto.buffer.toString('base64') },
+    ];
+  }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(cuerpo),
+  });
+  if (!res.ok) {
+    const detalle = await res.text().catch(() => '');
+    throw new Error(`Resend ${res.status}: ${detalle.slice(0, 160)}`);
+  }
+}
+
+/**
+ * Correo: el mismo proceso del bot despacha `canal:'email'` con Resend y el
+ * PDF adjunto. (El bot de Telegram tiene su propio despachador; hoy no corre
+ * en esta máquina, y si corriera los dos, cada uno tomaría filas distintas
+ * porque el estado pasa a `enviado` en cuanto sale.)
+ */
+async function procesarColaEmail(): Promise<void> {
+  if (despachandoEmail) return;
+  if (!RESEND_API_KEY) {
+    if (!emailAvisadoSinClave) {
+      console.warn('⚠️ [EMAIL] Sin RESEND_API_KEY: los avisos por correo quedan pendientes.');
+      emailAvisadoSinClave = true;
+    }
+    return;
+  }
+  if (!estadoResend.operativo) {
+    if (!resendAvisado) {
+      console.warn(`⚠️ [EMAIL] Correo no operativo: ${estadoResend.motivo}. No se envía nada.`);
+      resendAvisado = true;
+    }
+    return;
+  }
+  despachandoEmail = true;
+  try {
+    const cfg = await leerConfigBot();
+    if (cfg.pausaEnvios) return;
+
+    const ahora = new Date().toISOString();
+    const { data } = await supabase
+      .from('notifications')
+      .select('id,ruc,cliente_nombre,canal,tipo,destinatario,asunto,cuerpo,estado,periodo,metadata')
+      .eq('canal', 'email')
+      .or(`estado.eq.pendiente,and(estado.eq.programado,programada_para.lte.${ahora})`)
+      .order('created_at', { ascending: true })
+      .limit(3);
+
+    for (const n of (Array.isArray(data) ? data : []) as any[]) {
+      const to = String(n.destinatario || '').trim();
+      if (!/@/.test(to)) {
+        await supabase
+          .from('notifications')
+          .update({ estado: 'fallido', error: 'Correo inválido o vacío' })
+          .eq('id', n.id);
+        continue;
+      }
+      try {
+        const pdf =
+          n.tipo === 'declaracion'
+            ? await descargarPdfDeclaracion(
+                n.ruc,
+                n.periodo || null,
+                typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined
+              )
+            : null;
+        const from =
+          RESEND_FROM || 'Soluciones Contables Pro <facturacion@santiagocordova.com>';
+        const asunto = n.asunto || `Notificación · ${n.cliente_nombre || n.ruc}`;
+        try {
+          await enviarEmailResend(to, asunto, n.cuerpo || '', pdf, from);
+        } catch (primerError) {
+          if (RESEND_FROM_FALLBACK && RESEND_FROM_FALLBACK !== from) {
+            console.warn(
+              '⚠️ [EMAIL] Remitente propio rechazado; reintento con remitente de prueba.'
+            );
+            await enviarEmailResend(to, asunto, n.cuerpo || '', pdf, RESEND_FROM_FALLBACK);
+          } else {
+            throw primerError;
+          }
+        }
+        await supabase
+          .from('notifications')
+          .update({
+            estado: 'enviado',
+            enviada_en: new Date().toISOString(),
+            error: null,
+          })
+          .eq('id', n.id);
+        console.log(`📧 [EMAIL] Enviado a ${to}${pdf ? ' (con PDF)' : ''}`);
+      } catch (err: any) {
+        await supabase
+          .from('notifications')
+          .update({
+            estado: 'fallido',
+            error: String(err?.message || 'Error al enviar el correo').slice(0, 250),
+          })
+          .eq('id', n.id);
+        console.warn(`⚠️ [EMAIL] Falló a ${to}:`, String(err?.message || err).slice(0, 160));
+      }
+      await sleep(PAUSA_ENTRE_ENVIOS_MS);
+    }
+  } finally {
+    despachandoEmail = false;
+  }
+}
+
+async function iniciarWhatsApp(): Promise<void> {
+  if (iniciandoSocket) return;
+  iniciandoSocket = true;
+  const miGeneracion = ++generacionSocket;
+
+  // Nunca dos sockets sobre la MISMA sesión: WhatsApp los echa a los dos en
+  // bucle (440 conflict) y el bot queda prácticamente mudo. Si había uno vivo,
+  // se cierra ANTES de abrir el siguiente.
+  if (sockActual) {
+    try {
+      (sockActual as any).end?.(undefined);
+    } catch {
+      // Ya estaba cerrado.
+    }
+    sockActual = null;
+    estaConectado = false;
+  }
+
+  const { state, saveCreds } = await useMultiFileAuthState(
+    path.resolve(__dirname, '../auth_info')
+  );
+  let version: any;
+  try {
+    version = (await fetchLatestBaileysVersion()).version;
+  } catch {
+    version = undefined; // Baileys resuelve la versión por su cuenta
+  }
+
+  const sock = makeWASocket({
+    version,
+    logger,
+    auth: state,
+    printQRInTerminal: false,
+    browser: ['Soluciones Contables Pro', 'Chrome', '126.0'],
+  });
+  sockActual = sock;
+  iniciandoSocket = false;
+
+  sock.ev.on('creds.update', saveCreds);
+
+  sock.ev.on('connection.update', (update) => {
+    if (miGeneracion !== generacionSocket) return; // socket viejo, ya reemplazado
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) {
+      console.clear();
+      console.log('📱 ESCANEA ESTE CÓDIGO QR CON TU WHATSAPP BUSINESS (0978980722):');
+      console.log('   En tu celular: WhatsApp Business → ⋮ → Dispositivos vinculados → Vincular\n');
+      qrcode.generate(qr, { small: true });
+    }
+    if (connection === 'open') {
+      estaConectado = true;
+      desconexiones440 = 0;
+      void publicarEstadoCanales();
+      console.log('✅ WhatsApp Business conectado (Menú Admin + Visión Pagos + Gestión Web).');
+    }
+    if (connection === 'close') {
+      estaConectado = false;
+      const code = (lastDisconnect?.error as any)?.output?.statusCode;
+      const debeReconectar = code !== DisconnectReason.loggedOut;
+      if (code === 440) desconexiones440++;
+      console.warn(
+        `🔌 Conexión cerrada (${code || 'desconocido'}). ${
+          debeReconectar
+            ? `Reconectando en ${Math.min(5 * Math.max(1, desconexiones440), 120)}s...`
+            : 'Sesión cerrada; borra auth_info y vuelve a escanear.'
+        }`
+      );
+      if (debeReconectar) {
+        if (timerReconexion) clearTimeout(timerReconexion);
+        timerReconexion = setTimeout(
+          () => {
+            timerReconexion = null;
+            void iniciarWhatsApp();
+          },
+          Math.min(5_000 * Math.max(1, desconexiones440), 120_000)
+        );
+      }
+    }
+  });
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return;
+    for (const msg of messages) {
+      const jid = msg.key.remoteJid || '';
+      if (!jid || jid.endsWith('@g.us') || jid === 'status@broadcast') continue;
+
+      const textoRaw =
+        msg.message?.conversation ||
+        msg.message?.extendedTextMessage?.text ||
+        msg.message?.imageMessage?.caption ||
+        '';
+      const texto = textoRaw.trim();
+
+      const tipoMensaje = msg.message?.imageMessage
+        ? 'imagen'
+        : msg.message?.audioMessage || (msg.message as any)?.pttMessage
+        ? 'audio'
+        : msg.message?.documentMessage
+        ? 'documento'
+        : msg.message?.stickerMessage
+        ? 'sticker'
+        : 'texto';
+      console.log(
+        `📩 [MSG] de ${jid} fromMe=${Boolean(msg.key.fromMe)} tipo=${tipoMensaje} texto="${texto.slice(0, 60)}"`
+      );
+
+      if (msg.key.fromMe) {
+        if (msg.key.id && mensajesEnviadosPorBot.has(msg.key.id)) continue;
+        if (/^!bot\s+off$/i.test(texto)) {
+          silenciarChat(jid, 1440);
+          continue;
+        }
+        if (/^!bot\s+on$/i.test(texto)) {
+          reactivarChat(jid);
+          continue;
+        }
+        const miNum = ultimos9(String(sock.user?.id || '').split(':')[0]);
+        const miLid = String((sock.user as any)?.lid || '').split(':')[0].split('@')[0];
+        const jidBase = jid.split('@')[0].split(':')[0];
+        const esMiPropioChat =
+          (miNum && ultimos9(jidBase) === miNum) ||
+          (miLid && jidBase === miLid);
+
+        if (esMiPropioChat) {
+          if (await manejarMenuAdmin(sock, jid, texto)) continue;
+          if (/^!cola$/i.test(texto)) {
+            const { count } = await supabase
+              .from('notifications')
+              .select('id', { count: 'exact', head: true })
+              .eq('canal', 'whatsapp')
+              .eq('estado', 'pendiente');
+            await enviarSeguro(sock, jid, {
+              text: `📊 Cola de WhatsApp: ${count ?? 0} envíos pendientes.`,
+            });
+            continue;
+          }
+          if (texto) {
+            await enviarSeguro(sock, jid, {
+              text: [
+                '🛠️ *Asistente de Soluciones Contables Pro*',
+                '',
+                'Escribe *menu* para el menú de administración.',
+                'Comandos: *!buscar nombre o RUC*, *!cola*, *!bot off* / *!bot on*.',
+                'Si un cliente te escribe, el asistente le contesta solo por acá.',
+              ].join('\n'),
+            });
+          }
+        } else {
+          // Santiago respondió a mano a un cliente: pausa corta para no
+          // duplicar la respuesta. Antes eran 120 minutos y, como se guarda en
+          // disco, los clientes quedaban sin atención por horas.
+          silenciarChat(jid, 1);
+        }
+        continue;
+      }
+
+      if (estaSilenciado(jid)) {
+        console.log(`🔇 [MSG] ${jid} está silenciado (!bot off), se ignora.`);
+        continue;
+      }
+
+      const ahora = Date.now();
+      const ultimo = ultimoReplyPorChat.get(jid) || 0;
+      if (ahora - ultimo < COOLDOWN_IA_MS) {
+        console.log(`⏱️ [MSG] ${jid} en cooldown, se ignora.`);
+        continue;
+      }
+
+      const esImagen = Boolean(msg.message?.imageMessage);
+      const esAudio = Boolean(
+        msg.message?.audioMessage || (msg.message as any)?.pttMessage
+      );
+      const esDocumento = Boolean(msg.message?.documentMessage);
+      if (!texto && !esImagen && !esAudio && !esDocumento) continue;
+
+      // Los chats nuevos llegan con un JID @lid (no el teléfono). El teléfono
+      // real viaja en remoteJidAlt/senderPn; si no está, se usa el jid tal cual.
+      const jidBase = jid.split('@')[0].split(':')[0];
+      const telefonoAlt = String(
+        (msg.key as any)?.remoteJidAlt ||
+          (msg.key as any)?.senderPn ||
+          (msg.key as any)?.participantPn ||
+          ''
+      )
+        .split('@')[0]
+        .replace(/\D/g, '');
+      const telefono = normalizarTelefonoEcuador(
+        telefonoAlt ||
+          (jid.endsWith('@lid') ? numeroPorLid.get(jidBase) || '' : jidBase)
+      );
+      if (telefonoAlt && jid.endsWith('@lid')) recordarLid(telefonoAlt, jid);
+      const cliente = telefono ? await buscarClientePorTelefono(telefono) : null;
+      const nombreWA = msg.pushName || '';
+
+      console.log(
+        `✅ [MSG] ${jid} entra al flujo (telefono=${telefono || '?'} cliente=${
+          cliente ? cliente.ruc : 'no'
+        }).`
+      );
+      ultimoReplyPorChat.set(jid, ahora);
+
+      if (esAudio && !texto) {
+        const respAudio =
+          'Recibí tu audio 🎧. Por ahora sólo puedo leer texto: cuéntame por escrito qué necesitas y te ayudo en seguida.';
+        await enviarSeguro(sock, jid, { text: respAudio });
+        agregarAMemoria(jid, 'user', '[Audio]');
+        agregarAMemoria(jid, 'model', respAudio);
+        continue;
+      }
+
+      // Reenvío de último comprobante PDF si el cliente registrado lo solicita
+      if (
+        cliente &&
+        /\b(reenv[ií]a|manda|env[ií]a|pasa|quiero|necesito).*(pdf|comprobante|declaraci[oó]n)\b/i.test(
+          texto
+        )
+      ) {
+        const hist = Array.isArray(cliente.declaration_history)
+          ? [...cliente.declaration_history].reverse()
+          : [];
+        const conPdf = hist.find(
+          (d) => urlDeDeclaracion(d) || contenidoDeDeclaracion(d)
+        );
+        if (conPdf) {
+          const pdf = await descargarPdfDeclaracion(
+            cliente.ruc,
+            conPdf.period || null,
+            urlDeDeclaracion(conPdf)
+          );
+          if (pdf) {
+            await enviarSeguro(sock, jid, {
+              document: pdf.buffer,
+              mimetype: 'application/pdf',
+              fileName: pdf.filename,
+              caption: `Aquí tienes tu comprobante de declaración (${conPdf.period || 'reciente'}).`,
+            });
+            agregarAMemoria(jid, 'user', texto);
+            agregarAMemoria(jid, 'model', `PDF enviado (${conPdf.period || 'reciente'}).`);
+            continue;
+          }
+        }
+      }
+
+      // Crear tarea automática si solicita factura, anulación o renovación
+      if (
+        cliente &&
+        /\b(hacerme|emitir|llenar|necesito|ayuda).*(factura)|anular\s+(una\s+)?factura|renovar\s+(mi\s+)?plan\b/i.test(
+          texto
+        )
+      ) {
+        const titulo = /anular/i.test(texto)
+          ? 'Anulación de factura (WhatsApp)'
+          : /renovar/i.test(texto)
+          ? 'Renovación de plan facturación (WhatsApp)'
+          : 'Emisión de factura solicitada (WhatsApp)';
+        await crearTareaDesdeWhatsApp(cliente, titulo, texto).catch(() => {});
+      }
+
+      // Lectura de foto de comprobante bancario o aviso de pago (también de
+      // desconocidos: si alguien manda un comprobante, se registra igual).
+      let detallePagoVision: string | null = null;
+      if (esImagen) {
+        try {
+          const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+          const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
+          const analisis = await analizarComprobanteBancario(buf, mime);
+          if (analisis && analisis !== 'NO_ES_PAGO') {
+            detallePagoVision = analisis;
+          }
+        } catch {
+          // Si falla la descarga de imagen, igual registramos el aviso
+        }
+      }
+
+      const mencionaPago =
+        Boolean(detallePagoVision) ||
+        esImagen ||
+        /\b(pagu[eé]|pago|transferencia|comprobante de pago|deposito|depósito|cancel[eé]|abon[eé])\b/i.test(
+          texto
+        );
+
+      if (mencionaPago) {
+        const detalleFinal = detallePagoVision
+          ? `Lectura IA del comprobante:\n${detallePagoVision}${texto ? `\nNota cliente: ${texto}` : ''}`
+          : esImagen
+          ? `[Imagen recibida] ${texto || 'Posible comprobante de pago'}`
+          : texto;
+        await registrarAvisoDePago(cliente, telefono || jidBase, detalleFinal).catch(() => {});
+        const respPago =
+          `¡Gracias${cliente?.name ? ` ${cliente.name}` : ''}! Recibimos tu comprobante/aviso de pago. ` +
+          `Lo verificaremos en el sistema y te confirmamos en breve.`;
+        await enviarSeguro(sock, jid, { text: respPago });
+        agregarAMemoria(jid, 'user', texto || '[Imagen de pago]');
+        agregarAMemoria(jid, 'model', respPago);
+        continue;
+      }
+
+      if (!cliente) {
+        // Contacto nuevo: antes se lo ignoraba si el texto no parecía consulta
+        // contable («hola», una foto, un audio). Ahora SIEMPRE se contesta.
+        const consultaContable = esConsultaContable(texto);
+        let respuesta: string;
+        if (consultaContable && (OPENROUTER_API_KEY || GEMINI_API_KEY)) {
+          respuesta = await responderConIA(
+            jid,
+            texto || `[${tipoMensaje} recibido]`,
+            null,
+            nombreWA
+          );
+        } else {
+          respuesta =
+            `¡Hola${nombreWA ? ` ${nombreWA}` : ''}! 👋 Soy el asistente de Soluciones Contables Pro. ` +
+            'Te ayudo con declaraciones de IVA y renta, facturación electrónica, firmas y avisos de pago. ' +
+            '¿En qué te puedo ayudar? Si ya eres cliente, dime tu nombre o RUC.';
+        }
+        await enviarSeguro(sock, jid, { text: respuesta });
+        agregarAMemoria(jid, 'user', texto || `[${tipoMensaje}]`);
+        agregarAMemoria(jid, 'model', respuesta);
+        console.log(`💬 [MSG] ${jid} no es cliente: se respondió saludo/consulta.`);
+        continue;
+      }
+
+      try {
+        const respuesta = await responderConIA(jid, texto, cliente, nombreWA);
+        console.log(`🤖 [MSG] respondiendo a ${jid}: "${respuesta.slice(0, 60)}"`);
+        await enviarSeguro(sock, jid, { text: respuesta });
+        agregarAMemoria(jid, 'user', texto);
+        agregarAMemoria(jid, 'model', respuesta);
+      } catch (err) {
+        console.error(`❌ [MSG] falló la respuesta a ${jid}:`, err);
+      }
+    }
+  });
+}
+
+// Red de seguridad: un retry-receipt mal formado de WhatsApp puede lanzar una
+// excepción dentro de la propia Baileys (assertSessions/sendRetryRequest) que
+// no pasa por 'connection.update' y tira abajo TODO el proceso Node — pasó de
+// verdad la noche del 07-dic-2026 y dejó el bot mudo hasta que alguien lo
+// reinició a mano. Esto no arregla la causa (es un bug/desincronización de
+// sesión de la librería, no nuestro); SÓLO registra y sigue. A propósito NO
+// llama a iniciarWhatsApp() de nuevo acá: el socket vivo (sockActual) casi
+// siempre sigue conectado cuando esto ocurre — es un error de UN mensaje, no
+// de la conexión — y abrir un segundo socket en paralelo sobre la MISMA
+// sesión hace que WhatsApp los eche a los dos en bucle (visto el 08-dic-2026:
+// 135 ciclos de "conectado"/"cerrada (440) conflict" en minutos). Si la
+// conexión de verdad se cae, el 'connection.update' close de más arriba ya
+// sabe reconectar solo.
+function manejarFalloFatal(origen: string, err: unknown): void {
+  console.error(`🛡️ [RED DE SEGURIDAD] Excepción no capturada (${origen}), se ignora:`, err);
+}
+process.on('uncaughtException', (err) => manejarFalloFatal('uncaughtException', err));
+process.on('unhandledRejection', (err) => manejarFalloFatal('unhandledRejection', err));
+
+// Servidor HTTP /health para Render o monitoreo local
+http
+  .createServer((req, res) => {
+    if (req.url === '/health' || req.url === '/') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          whatsappConnected: estaConectado,
+          reconexiones440: desconexiones440,
+          reconciliacion: ultimaReconciliacion,
+          emailConfigurado: Boolean(RESEND_API_KEY),
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  })
+  .listen(PORT, () => {
+    console.log(`🌐 Healthcheck activo en puerto ${PORT}`);
+  });
+
+void cargarMapaLid();
+void iniciarWhatsApp();
+setInterval(() => void procesarColaWhatsApp(), INTERVALO_COLA_MS);
+setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
+setInterval(() => void reconciliarDeclaracionesAVisos(), 5 * 60_000);
+setInterval(async () => {
+  await comprobarResend();
+  await publicarEstadoCanales();
+}, 60 * 60_000);
+// Primera pasada del reconciliador a los 25s (deja conectar y no frena el arranque)
+setTimeout(() => void reconciliarDeclaracionesAVisos(), 25_000);
+// Estado de los canales (correo/WhatsApp) para la pantalla de Notificaciones
+void comprobarResend().then(() => publicarEstadoCanales());

@@ -1,0 +1,22 @@
+{
+  "name": "whatsapp-bot",
+  "version": "1.0.0",
+  "description": "Asistente WhatsApp Business (QR) para Soluciones Contables Pro: envío 1-a-1 de comprobantes PDF, IA y registro de avisos de pago con Supabase.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.99.1",
+    "@whiskeysockets/baileys": "^6.7.16",
+    "dotenv": "^16.4.5",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.8.2",
+    "@types/qrcode-terminal": "^0.12.2",
+    "typescript": "^5.6.3"
+  }
+}
