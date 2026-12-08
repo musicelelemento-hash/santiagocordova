@@ -54,6 +54,9 @@ const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY);
 const logger = pino({ level: process.env.BAILEYS_DEBUG === '1' ? 'debug' : 'silent' });
 const ultimoReplyPorChat = new Map<string, number>();
 const mensajesEnviadosPorBot = new Set<string>();
+// id del mensaje -> a quién se le mandó, para poder confirmar la ENTREGA
+// (doble flechita). Sin esto, "enviado" sólo significa "el servidor lo aceptó".
+const etiquetasEnviadas = new Map<string, string>();
 const menuAdminActivo = new Map<string, number>();
 
 let sockActual: WASocket | null = null;
@@ -636,6 +639,11 @@ async function enviarSeguro(
   }
   if (enviado?.key?.id) {
     mensajesEnviadosPorBot.add(enviado.key.id);
+    etiquetasEnviadas.set(enviado.key.id, jid);
+    if (etiquetasEnviadas.size > 500) {
+      const primero = etiquetasEnviadas.keys().next().value;
+      if (primero) etiquetasEnviadas.delete(primero);
+    }
     setTimeout(() => mensajesEnviadosPorBot.delete(enviado.key.id!), 60_000);
   }
 }
@@ -1600,6 +1608,23 @@ async function iniciarWhatsApp(): Promise<void> {
   iniciandoSocket = false;
 
   sock.ev.on('creds.update', saveCreds);
+
+  // Acuse de entrega de lo que manda el bot: status 3 = entregado (doble
+  // flechita), 4 = leído. Si nunca llega a 3, el cliente NO lo recibió.
+  sock.ev.on('messages.update', (actualizaciones) => {
+    for (const u of actualizaciones) {
+      const id = u.key?.id;
+      const estado = Number((u as any).update?.status || 0);
+      if (!id || estado < 3) continue;
+      const destino = etiquetasEnviadas.get(id);
+      if (destino) {
+        etiquetasEnviadas.delete(id);
+        console.log(
+          `📬 [RECIBO] ${estado >= 4 ? 'leído' : 'entregado'} a ${destino} (status ${estado})`
+        );
+      }
+    }
+  });
 
   sock.ev.on('connection.update', (update) => {
     if (miGeneracion !== generacionSocket) return; // socket viejo, ya reemplazado

@@ -5,3 +5,6 @@ memoria_chats.json
 .env
 bot.log
 bot.log.*
+auth_info.*
+*.log
+*.log.*
