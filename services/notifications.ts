@@ -70,37 +70,24 @@ export function honorariosDeCliente(client: unknown): number | null {
     return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Datos para transferencia (los mismos que usa Cobranza en sus mensajes). */
-const DATOS_TRANSFERENCIA = [
-    'Banco Pichincha · Cuenta de Ahorros',
-    'Titular: Roberto Santiago Córdova Ramírez',
-    'RUC: 0705787745001',
-].join('\n');
-
 /**
- * `honorarios`: si viene, el mensaje de declaración incluye el cobro con el
- * valor y los datos para transferir (lo que pidió Santiago: notificar la
- * declaración y de paso cobrar).
+ * `honorarios` queda como dato opcional (no se usa en el cuerpo por defecto:
+ * el aviso es corto y el valor/bancos se mandan sólo si el cliente pregunta).
  */
 export function plantilla(
     tipo: TipoNotificacion,
     client: Pick<Client, 'name'>,
     periodo: string,
-    honorarios?: number | null,
+    _honorarios?: number | null,
 ): { asunto: string; cuerpo: string } {
     const nombre = client?.name || 'estimado/a cliente';
     const mes = nombrePeriodo(periodo);
     switch (tipo) {
-        case 'declaracion': {
-            const cobro =
-                honorarios && honorarios > 0
-                    ? `\n\nEl valor de honorarios de este período es de $${honorarios.toFixed(2)} USD.\n${DATOS_TRANSFERENCIA}\n\nCuando hagas la transferencia, enviame el comprobante y te emito la factura.`
-                    : '';
+        case 'declaracion':
             return {
                 asunto: `Declaración de IVA de ${mes} presentada`,
-                cuerpo: `Estimado/a ${nombre}:\n\nLe informamos que su declaración de IVA correspondiente a ${mes} fue presentada correctamente ante el SRI.\n\nAdjuntamos una copia del comprobante en PDF para su archivo.${cobro}\nSi necesita una copia física o tiene alguna consulta, puede responder a este correo.\n\nSaludos cordiales,\nSC Tributario`,
+                cuerpo: `Buen día ${nombre}, adjunto el comprobante de la declaración de ${mes}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales,\nSC Tributario`,
             };
-        }
         case 'recordatorio':
             return {
                 asunto: `Recordatorio: declaración de ${mes}`,

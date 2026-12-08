@@ -1109,9 +1109,31 @@ async function procesarColaWhatsApp(): Promise<void> {
           : [];
         const pdfUrl =
           typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined;
-        const cuerpoBase = String(n.cuerpo || '').trim();
-        // Todo lo que sale por la cola cierra con la firma del estudio, aunque
-        // la fila se haya creado antes de este cambio.
+        const cuerpoBaseInicial = String(n.cuerpo || '').trim();
+        // Si es una declaración, el texto se arma con la PLANTILLA EDITABLE de
+        // la pantalla de WhatsApp (así se puede cambiar sin tocar el bot).
+        let cuerpoBase = cuerpoBaseInicial;
+        if (n.tipo === 'declaracion') {
+          const obligacionesMeta = Array.isArray((n.metadata as any)?.obligaciones)
+            ? ((n.metadata as any).obligaciones as any[])
+                .map((o) => nombreCortoObligacion(String(o?.tipo || '')))
+                .filter(Boolean)
+            : String((n.metadata as any)?.tipoDeclaracion || '')
+                .split(',')
+                .filter(Boolean)
+                .map((t) => nombreCortoObligacion(t));
+          const honorariosMeta = Number((n.metadata as any)?.honorarios || 0);
+          cuerpoBase =
+            aplicarPlaceholders(await leerPlantillaDeclaracion(), {
+              nombre: String(n.cliente_nombre || ''),
+              periodo: nombrePeriodoLegible(String(n.periodo || '')),
+              obligaciones: [...new Set(obligacionesMeta)].join(', '),
+              honorarios:
+                Number.isFinite(honorariosMeta) && honorariosMeta > 0
+                  ? `$${honorariosMeta.toFixed(2)} USD`
+                  : '',
+            }).trim() || cuerpoBaseInicial;
+        }
         const cuerpoFinal = cuerpoBase ? conFirma(cuerpoBase) : '';
 
         const pdfs: PdfListo[] = [];
@@ -1335,52 +1357,73 @@ function conFirma(texto: string): string {
   return `${t}\n\n${FIRMA_WHATSAPP}`;
 }
 
+/** Plantilla editable desde la pantalla de WhatsApp (files/whatsapp_plantilla_declaracion). */
+const PLANTILLA_DECLARACION_DEFAULT =
+  'Buen día {nombre}, adjunto el comprobante de la declaración de {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
+
+/** Datos de pago por defecto; se editan en files/whatsapp_datos_pago. */
+const DATOS_PAGO_DEFAULT = [
+  'Banco Pichincha · Cuenta de Ahorros',
+  'Titular: Roberto Santiago Córdova Ramírez',
+  'RUC: 0705787745001',
+].join('\n');
+
+let cachePlantillaDeclaracion: { texto: string; leidoEn: number } | null = null;
+let cacheDatosPago: { texto: string; leidoEn: number } | null = null;
+
+async function leerDocumentoConfig(id: string): Promise<string> {
+  try {
+    const { data } = await supabase.from('files').select('content').eq('id', id).maybeSingle();
+    if (!data?.content) return '';
+    const parsed =
+      typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+    return String(
+      (parsed as any)?.cuerpo || (parsed as any)?.texto || (parsed as any)?.contenido || ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+async function leerPlantillaDeclaracion(): Promise<string> {
+  if (cachePlantillaDeclaracion && Date.now() - cachePlantillaDeclaracion.leidoEn < 60_000) {
+    return cachePlantillaDeclaracion.texto;
+  }
+  const texto = await leerDocumentoConfig('whatsapp_plantilla_declaracion');
+  cachePlantillaDeclaracion = { texto: texto || PLANTILLA_DECLARACION_DEFAULT, leidoEn: Date.now() };
+  return cachePlantillaDeclaracion.texto;
+}
+
+async function leerDatosPago(): Promise<string> {
+  if (cacheDatosPago && Date.now() - cacheDatosPago.leidoEn < 60_000) {
+    return cacheDatosPago.texto;
+  }
+  const texto = await leerDocumentoConfig('whatsapp_datos_pago');
+  cacheDatosPago = { texto: texto || DATOS_PAGO_DEFAULT, leidoEn: Date.now() };
+  return cacheDatosPago.texto;
+}
+
+/** Reemplaza los marcadores {nombre}, {periodo}, {obligaciones}, {honorarios}. */
+function aplicarPlaceholders(plantilla: string, vars: Record<string, string>): string {
+  return String(plantilla || '').replace(
+    /\{(nombre|periodo|obligaciones|honorarios)\}/gi,
+    (_m, clave: string) => vars[clave.toLowerCase()] ?? ''
+  );
+}
+
 function plantillaDeclaracionPresentada(
   nombre: string,
   periodo: string,
-  tipos?: string[] | string | null,
-  honorarios?: number | null,
-  cobrar = false
+  tipos?: string[] | string | null
 ): string {
-  const saludo = nombre ? `¡Hola ${nombre}!` : '¡Hola!';
   const lista = (Array.isArray(tipos) ? tipos : tipos ? [tipos] : ['IVA']).map((t) =>
     String(t || 'IVA').toUpperCase()
   );
-  const unicos = [...new Set(lista)];
-  const mes = nombrePeriodoLegible(periodo);
-  const cortas = unicos.map(nombreCortoObligacion);
-  const cuerpoDecl =
-    unicos.length > 1
-      ? `Ya presentamos ante el SRI tus obligaciones de ${cortas
-          .slice(0, -1)
-          .join(', ')} y ${cortas.slice(-1)[0]} del período ${mes}. Te adjunto los comprobantes oficiales en un solo PDF.`
-      : `Ya presentamos ante el SRI tu ${etiquetaTipoDeclaracion(
-          unicos[0]
-        )} de ${mes}. Te adjunto el comprobante oficial en PDF para tu archivo.`;
-  const lineas = [`${saludo} 👋`, '', cuerpoDecl];
-  if (cobrar) {
-    const monto =
-      typeof honorarios === 'number' && honorarios > 0
-        ? `El valor de honorarios de este período es de *$${honorarios.toFixed(2)} USD*.`
-        : 'Quedamos atentos al pago de honorarios de este período.';
-    lineas.push(
-      '',
-      monto,
-      'Podés transferir a:',
-      'Banco Pichincha · Cuenta de Ahorros',
-      'Titular: Roberto Santiago Córdova Ramírez',
-      'RUC: 0705787745001',
-      '',
-      'Cuando hagas la transferencia, enviame el comprobante por este mismo chat y te emito la factura.'
-    );
-  }
-  lineas.push(
-    '',
-    'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
-    '',
-    FIRMA_WHATSAPP
-  );
-  return lineas.join('\n');
+  const cortas = [...new Set(lista)].map(nombreCortoObligacion);
+  const detalle = cortas.length > 1 ? ` (${cortas.join(', ')})` : '';
+  return `Buen día ${nombre}, adjunto el comprobante${detalle} de la declaración de ${nombrePeriodoLegible(
+    periodo
+  )}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario`;
 }
 
 /** Honorarios mensuales del cliente (0 = no definido). */
@@ -1638,13 +1681,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             tipo: 'declaracion',
             destinatario: cand.tel,
             asunto: `${etiqueta} ${cand.periodo}`,
-            cuerpo: plantillaDeclaracionPresentada(
-              cand.nombre,
-              cand.periodo,
-              tipos,
-              cand.honorarios,
-              cand.cobrar
-            ),
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, tipos),
             periodo: cand.periodo,
             estado,
             programada_para: null,
@@ -1668,13 +1705,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             asunto: `${
               etiqueta.charAt(0).toUpperCase() + etiqueta.slice(1)
             } de ${nombrePeriodoLegible(cand.periodo)} presentada`,
-            cuerpo: plantillaDeclaracionPresentada(
-              cand.nombre,
-              cand.periodo,
-              tipos,
-              cand.honorarios,
-              cand.cobrar
-            ),
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, tipos),
             periodo: cand.periodo,
             estado,
             programada_para: null,
@@ -2182,6 +2213,31 @@ async function iniciarWhatsApp(): Promise<void> {
         } catch {
           // Si falla la descarga de imagen, igual registramos el aviso
         }
+      }
+
+      // Consulta de cuánto pagar o dónde depositar: los datos van SÓLO si los
+      // piden (el aviso mensual ya no viene cargado con bancos ni valores).
+      const preguntaDatosDePago =
+        Boolean(cliente) &&
+        !esImagen &&
+        !esDocumento &&
+        !detallePagoVision &&
+        /\b(cu[aá]nto|valor|precio|honorarios|cuenta|depositar|dep[oó]sito|d[oó]nde pago|datos de pago)\b/i.test(
+          texto
+        );
+      if (preguntaDatosDePago) {
+        const honorarios = honorariosDeCliente(cliente);
+        const datos = await leerDatosPago();
+        const monto =
+          honorarios && honorarios > 0
+            ? `El valor de honorarios de este período es de *$${honorarios.toFixed(2)} USD*.`
+            : 'Estos son los datos para el pago:';
+        await enviarSeguro(sock, jid, {
+          text: conFirma(`${monto}\n\n${datos}`),
+        });
+        agregarAMemoria(jid, 'user', texto);
+        agregarAMemoria(jid, 'model', 'Se enviaron honorarios y datos de pago.');
+        continue;
       }
 
       const mencionaPago =

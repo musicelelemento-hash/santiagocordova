@@ -34,6 +34,18 @@ interface WhatsAppBotConfig {
 }
 
 const CONFIG_DOC_ID = 'whatsapp_bot_config';
+const PLANTILLA_DOC_ID = 'whatsapp_plantilla_declaracion';
+const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
+
+/** Mensaje por defecto: corto, el que le gusta a Santiago. */
+const PLANTILLA_DEFAULT =
+  'Buen día {nombre}, adjunto el comprobante de la declaración de {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
+
+const DATOS_PAGO_DEFAULT = [
+  'Banco Pichincha · Cuenta de Ahorros',
+  'Titular: Roberto Santiago Córdova Ramírez',
+  'RUC: 0705787745001',
+].join('\n');
 
 /**
  * «Por aprobar» hoy se representa con `estado: 'programado'` + `programada_para: null`
@@ -59,6 +71,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [filtroEstado, setFiltroEstado] = useState<string>('todos');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [plantillaCuerpo, setPlantillaCuerpo] = useState(PLANTILLA_DEFAULT);
+  const [datosPago, setDatosPago] = useState(DATOS_PAGO_DEFAULT);
+  const [guardandoPlantilla, setGuardandoPlantilla] = useState(false);
 
   const cargarTodo = useCallback(async () => {
     setLoading(true);
@@ -76,6 +91,32 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           .order('created_at', { ascending: false })
           .limit(200),
       ]);
+
+      const { data: plantillaDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', PLANTILLA_DOC_ID)
+        .maybeSingle();
+      const { data: datosPagoDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', DATOS_PAGO_DOC_ID)
+        .maybeSingle();
+      const leerDoc = (content: unknown): string => {
+        if (!content) return '';
+        try {
+          const parsed = typeof content === 'string' ? JSON.parse(content) : content;
+          return String(
+            (parsed as { cuerpo?: string; texto?: string })?.cuerpo ??
+              (parsed as { texto?: string })?.texto ??
+              '',
+          ).trim();
+        } catch {
+          return '';
+        }
+      };
+      setPlantillaCuerpo(leerDoc(plantillaDoc?.content) || PLANTILLA_DEFAULT);
+      setDatosPago(leerDoc(datosPagoDoc?.content) || DATOS_PAGO_DEFAULT);
 
       if (cfgRes.data?.content) {
         try {
@@ -123,6 +164,38 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       setTimeout(() => setFeedback(null), 2500);
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const guardarPlantillaMensaje = async () => {
+    setGuardandoPlantilla(true);
+    try {
+      const cuerpo = plantillaCuerpo.trim() || PLANTILLA_DEFAULT;
+      await supabase.from('files').upsert({
+        id: PLANTILLA_DOC_ID,
+        content: JSON.stringify({ cuerpo, actualizadoEn: new Date().toISOString() }),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Plantilla del mensaje guardada.');
+      setTimeout(() => setFeedback(null), 2500);
+    } finally {
+      setGuardandoPlantilla(false);
+    }
+  };
+
+  const guardarDatosDePago = async () => {
+    setGuardandoPlantilla(true);
+    try {
+      const texto = datosPago.trim() || DATOS_PAGO_DEFAULT;
+      await supabase.from('files').upsert({
+        id: DATOS_PAGO_DOC_ID,
+        content: JSON.stringify({ texto, actualizadoEn: new Date().toISOString() }),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Datos de pago guardados.');
+      setTimeout(() => setFeedback(null), 2500);
+    } finally {
+      setGuardandoPlantilla(false);
     }
   };
 
@@ -356,6 +429,67 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           >
             {config.pausaEnvios ? 'PAUSADO' : 'ACTIVO'}
           </button>
+        </div>
+      </div>
+
+      {/* Mensaje al enviar el comprobante + datos de pago a pedido */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-white">
+              Mensaje al enviar el comprobante
+            </div>
+            <button
+              onClick={() => void guardarPlantillaMensaje()}
+              disabled={guardandoPlantilla}
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              Guardar
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            Marcadores disponibles: <span className="font-mono">{'{nombre}'}</span>,{' '}
+            <span className="font-mono">{'{periodo}'}</span>,{' '}
+            <span className="font-mono">{'{obligaciones}'}</span> (ej. IVA, ICE, anexo ICE).
+          </p>
+          <textarea
+            value={plantillaCuerpo}
+            onChange={(e) => setPlantillaCuerpo(e.target.value)}
+            rows={7}
+            className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-xs text-white focus:border-emerald-400/40 focus:outline-none"
+          />
+          <button
+            onClick={() => setPlantillaCuerpo(PLANTILLA_DEFAULT)}
+            className="mt-2 text-[11px] text-slate-400 underline hover:text-slate-200"
+          >
+            Restaurar mensaje simple
+          </button>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-white">
+              Datos de pago (sólo si el cliente pregunta)
+            </div>
+            <button
+              onClick={() => void guardarDatosDePago()}
+              disabled={guardandoPlantilla}
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              Guardar
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            Tus bancos, uno por línea. El bot los manda con el valor de honorarios
+            cuando el cliente escribe «¿cuánto es?» o «¿dónde deposito?». El aviso
+            mensual del comprobante ya <strong>no</strong> los incluye.
+          </p>
+          <textarea
+            value={datosPago}
+            onChange={(e) => setDatosPago(e.target.value)}
+            rows={7}
+            className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-xs text-white focus:border-emerald-400/40 focus:outline-none"
+          />
         </div>
       </div>
 
