@@ -42,6 +42,12 @@ export interface NuevaNotificacion {
     cuerpo?: string;
     periodo?: string;
     programada_para?: string | null;
+    /**
+     * Datos extra de la fila. El bot lee `metadata.pdfUrl` para adjuntar el
+     * comprobante y `metadata.pendienteAprobacion` para saber si espera que
+     * alguien pulse «Aprobar» en la web antes de enviarla.
+     */
+    metadata?: Record<string, unknown>;
 }
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -96,26 +102,49 @@ export async function listarNotificaciones(limite = 100): Promise<Notificacion[]
     return (data || []) as Notificacion[];
 }
 
-export async function crearNotificacion(n: NuevaNotificacion): Promise<Notificacion> {
+/**
+ * Fila lista para insertar en `notifications`. El CHECK de `estado` de la base
+ * sólo acepta pendiente / programado / enviado / fallido / cancelado: lo que
+ * espera aprobación se guarda como `programado` sin fecha y con
+ * `metadata.pendienteAprobacion = true` (ver `esPorAprobar`).
+ */
+function filaDeNotificacion(n: NuevaNotificacion): Record<string, unknown> {
     const estado: EstadoNotificacion = n.programada_para ? 'programado' : 'pendiente';
+    return {
+        ruc: n.ruc,
+        cliente_nombre: n.cliente_nombre || null,
+        canal: n.canal,
+        tipo: n.tipo,
+        destinatario: n.destinatario || '',
+        asunto: n.asunto || '',
+        cuerpo: n.cuerpo || '',
+        periodo: n.periodo || null,
+        programada_para: n.programada_para || null,
+        estado,
+        metadata: n.metadata || {},
+    };
+}
+
+export async function crearNotificacion(n: NuevaNotificacion): Promise<Notificacion> {
     const { data, error } = await supabase
         .from('notifications')
-        .insert({
-            ruc: n.ruc,
-            cliente_nombre: n.cliente_nombre || null,
-            canal: n.canal,
-            tipo: n.tipo,
-            destinatario: n.destinatario || '',
-            asunto: n.asunto || '',
-            cuerpo: n.cuerpo || '',
-            periodo: n.periodo || null,
-            programada_para: n.programada_para || null,
-            estado,
-        })
+        .insert(filaDeNotificacion(n))
         .select()
         .single();
     if (error) throw error;
     return data as Notificacion;
+}
+
+/**
+ * Varias notificaciones con su propio contenido en un solo INSERT. Sirve para
+ * encolar avisos personalizados (cada cliente lleva su nombre en el cuerpo) sin
+ * hacer una petición por renglón.
+ */
+export async function crearNotificaciones(rows: NuevaNotificacion[]): Promise<number> {
+    if (!rows.length) return 0;
+    const { error } = await supabase.from('notifications').insert(rows.map(filaDeNotificacion));
+    if (error) throw error;
+    return rows.length;
 }
 
 export async function actualizarEstado(id: string, estado: EstadoNotificacion, detalle?: { error?: string }): Promise<void> {
@@ -123,6 +152,62 @@ export async function actualizarEstado(id: string, estado: EstadoNotificacion, d
     if (estado === 'enviado') parche.enviada_en = new Date().toISOString();
     if (detalle?.error) parche.error = detalle.error;
     const { error } = await supabase.from('notifications').update(parche).eq('id', id);
+    if (error) throw error;
+}
+
+/**
+ * «Por aprobar» no es un estado de la base: el CHECK sólo acepta pendiente,
+ * programado, enviado, fallido y cancelado. Se representa como una fila
+ * `programado`, sin fecha y con `metadata.pendienteAprobacion === true`.
+ */
+export function esPorAprobar(
+    n: Pick<Notificacion, 'estado' | 'programada_para' | 'metadata'>,
+): boolean {
+    return n.estado === 'programado'
+        && !n.programada_para
+        && Boolean(n.metadata && (n.metadata as Record<string, unknown>).pendienteAprobacion === true);
+}
+
+/**
+ * Programada cuya hora ya pasó (o que quedó sin fecha sin ser «por aprobar»):
+ * el bot la levanta en su próxima vuelta, pero en la web se ve como «por enviar».
+ */
+export function esProgramadaPorEnviar(
+    n: Pick<Notificacion, 'estado' | 'programada_para' | 'metadata'>,
+): boolean {
+    if (n.estado !== 'programado' || esPorAprobar(n)) return false;
+    if (!n.programada_para) return true;
+    const ts = new Date(n.programada_para).getTime();
+    return Number.isNaN(ts) || ts <= Date.now();
+}
+
+/** Aprobar = soltar la fila a la cola: estado `pendiente` y sin fecha. */
+export async function aprobarNotificacion(id: string): Promise<void> {
+    const { data, error } = await supabase
+        .from('notifications')
+        .select('metadata')
+        .eq('id', id)
+        .maybeSingle();
+    if (error) throw error;
+    const metadataActual = (data?.metadata as Record<string, unknown> | null) || {};
+    const { error: updateError } = await supabase
+        .from('notifications')
+        .update({
+            estado: 'pendiente',
+            programada_para: null,
+            error: null,
+            metadata: { ...metadataActual, pendienteAprobacion: false },
+        })
+        .eq('id', id);
+    if (updateError) throw updateError;
+}
+
+/** Reintentar una fallida: vuelve a la cola y se limpia el error anterior. */
+export async function reintentarNotificacion(id: string): Promise<void> {
+    const { error } = await supabase
+        .from('notifications')
+        .update({ estado: 'pendiente', programada_para: null, error: null })
+        .eq('id', id);
     if (error) throw error;
 }
 
@@ -211,4 +296,36 @@ export async function marcarNotificadoWhatsApp(ruc: string): Promise<void> {
         .update({ is_notified_whatsapp: true, notified_whatsapp_at: new Date().toISOString() })
         .eq('ruc', ruc);
     if (error) throw error;
+}
+
+/**
+ * Envía inmediatamente una notificación de WhatsApp (con PDF si viene en metadata.pdfUrl)
+ * a través del Cloudflare Worker conectado a Meta Cloud API y actualiza su estado.
+ */
+export async function enviarNotificacionWhatsAppAhora(
+    notif: Pick<Notificacion, 'id' | 'ruc' | 'destinatario' | 'cuerpo' | 'periodo' | 'metadata'>,
+    workerUrl = (import.meta as any)?.env?.VITE_R2_WORKER_URL || 'https://santiagocordova-r2-vault.workers.dev',
+    workerAuthKey = (import.meta as any)?.env?.VITE_R2_AUTH_KEY || '',
+): Promise<void> {
+    const pdfUrl = typeof notif.metadata?.pdfUrl === 'string' ? notif.metadata.pdfUrl : '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (workerAuthKey) headers['X-Custom-Auth'] = workerAuthKey;
+
+    const res = await fetch(`${String(workerUrl).replace(/\/$/, '')}/whatsapp/send`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            to: notif.destinatario,
+            message: notif.cuerpo,
+            pdfUrl: pdfUrl || undefined,
+            filename: notif.periodo ? `Declaracion_IVA_${notif.ruc}_${notif.periodo}.pdf` : undefined,
+        }),
+    });
+    if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        await actualizarEstado(notif.id, 'fallido', { error: errTxt.slice(0, 180) || `HTTP ${res.status}` });
+        throw new Error(`No se pudo enviar por WhatsApp (${res.status}): ${errTxt.slice(0, 140)}`);
+    }
+    await actualizarEstado(notif.id, 'enviado');
+    await marcarNotificadoWhatsApp(notif.ruc).catch(() => {});
 }

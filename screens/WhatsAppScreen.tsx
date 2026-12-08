@@ -1,0 +1,526 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  MessageCircle,
+  PauseCircle,
+  PlayCircle,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Trash2,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
+import { supabase } from '../services/supabase';
+import {
+  actualizarEstado,
+  Notificacion,
+} from '../services/notifications';
+import type { Screen } from '../types';
+
+interface WhatsAppScreenProps {
+  navigate: (screen: Screen) => void;
+}
+
+interface WhatsAppBotConfig {
+  autoEnviarDesdeExtension: boolean;
+  pausaEnvios: boolean;
+  actualizadoEn: string;
+}
+
+const CONFIG_DOC_ID = 'whatsapp_bot_config';
+
+export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
+  const [config, setConfig] = useState<WhatsAppBotConfig>({
+    autoEnviarDesdeExtension: false,
+    pausaEnvios: false,
+    actualizadoEn: '',
+  });
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<'comprobantes' | 'pagos'>('comprobantes');
+  const [filtroEstado, setFiltroEstado] = useState<string>('todos');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const cargarTodo = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [cfgRes, notifRes] = await Promise.all([
+        supabase
+          .from('files')
+          .select('content')
+          .eq('id', CONFIG_DOC_ID)
+          .maybeSingle(),
+        supabase
+          .from('notifications')
+          .select('*')
+          .in('canal', ['whatsapp', 'nota'])
+          .order('created_at', { ascending: false })
+          .limit(200),
+      ]);
+
+      if (cfgRes.data?.content) {
+        try {
+          const parsed =
+            typeof cfgRes.data.content === 'string'
+              ? JSON.parse(cfgRes.data.content)
+              : cfgRes.data.content;
+          setConfig({
+            autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
+            pausaEnvios: Boolean(parsed?.pausaEnvios),
+            actualizadoEn: String(parsed?.actualizadoEn || ''),
+          });
+        } catch {
+          // Mantener default
+        }
+      }
+
+      if (!notifRes.error && Array.isArray(notifRes.data)) {
+        setNotificaciones(notifRes.data as Notificacion[]);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarTodo();
+  }, [cargarTodo]);
+
+  const guardarConfig = async (parcial: Partial<WhatsAppBotConfig>) => {
+    const next: WhatsAppBotConfig = {
+      ...config,
+      ...parcial,
+      actualizadoEn: new Date().toISOString(),
+    };
+    setConfig(next);
+    setSavingConfig(true);
+    try {
+      await supabase.from('files').upsert({
+        id: CONFIG_DOC_ID,
+        content: JSON.stringify(next),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Configuración guardada.');
+      setTimeout(() => setFeedback(null), 2500);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const enviosWhatsApp = useMemo(
+    () => notificaciones.filter((n) => n.canal === 'whatsapp'),
+    [notificaciones]
+  );
+
+  const avisosPago = useMemo(
+    () =>
+      notificaciones.filter(
+        (n) => n.canal === 'nota' && n.tipo === 'pago'
+      ),
+    [notificaciones]
+  );
+
+  const conteos = useMemo(() => {
+    const porAprobar = enviosWhatsApp.filter(
+      (n) => (n.estado as string) === 'por_aprobar'
+    ).length;
+    const pendientes = enviosWhatsApp.filter((n) => n.estado === 'pendiente').length;
+    const enviados = enviosWhatsApp.filter((n) => n.estado === 'enviado').length;
+    const fallidos = enviosWhatsApp.filter((n) => n.estado === 'fallido').length;
+    const pagosPendientes = avisosPago.filter((n) => n.estado === 'pendiente').length;
+    return { porAprobar, pendientes, enviados, fallidos, pagosPendientes };
+  }, [enviosWhatsApp, avisosPago]);
+
+  const enviosFiltrados = useMemo(() => {
+    if (filtroEstado === 'todos') return enviosWhatsApp;
+    return enviosWhatsApp.filter((n) => (n.estado as string) === filtroEstado);
+  }, [enviosWhatsApp, filtroEstado]);
+
+  const aprobarEnvio = async (id: string) => {
+    setBusyId(id);
+    try {
+      await actualizarEstado(id, 'pendiente');
+      setNotificaciones((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, estado: 'pendiente' } : n))
+      );
+      setFeedback('Aprobado: el bot de WhatsApp lo enviará en su turno (pausa de 18 s).');
+      setTimeout(() => setFeedback(null), 3500);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const aprobarTodosPorAprobar = async () => {
+    const ids = enviosWhatsApp
+      .filter((n) => (n.estado as string) === 'por_aprobar')
+      .map((n) => n.id);
+    if (!ids.length) return;
+    setBusyId('bulk');
+    try {
+      await supabase
+        .from('notifications')
+        .update({ estado: 'pendiente' })
+        .in('id', ids);
+      setNotificaciones((prev) =>
+        prev.map((n) => (ids.includes(n.id) ? { ...n, estado: 'pendiente' } : n))
+      );
+      setFeedback(`${ids.length} comprobantes aprobados para envío 1 a 1.`);
+      setTimeout(() => setFeedback(null), 3500);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const cambiarEstado = async (
+    id: string,
+    estado: 'enviado' | 'cancelado' | 'pendiente'
+  ) => {
+    setBusyId(id);
+    try {
+      await actualizarEstado(id, estado);
+      setNotificaciones((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, estado } : n))
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/75 p-5 shadow-xl backdrop-blur">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+            <MessageCircle className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-white">
+              Centro WhatsApp Business (0978980722)
+            </h1>
+            <p className="text-xs text-slate-400">
+              Control de envíos de comprobantes PDF, interruptor con la extensión y avisos de pago.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {feedback && (
+            <span className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">
+              {feedback}
+            </span>
+          )}
+          <button
+            onClick={() => void cargarTodo()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Actualizar
+          </button>
+        </div>
+      </div>
+
+      {/* Interruptores de control Extensión <-> Bot */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <ShieldCheck className="h-4 w-4 text-amber-300" />
+              Envío automático al declarar en la extensión
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {config.autoEnviarDesdeExtension
+                ? 'ENCENDIDO: apenas la extensión guarda el PDF, el bot lo envía 1 a 1.'
+                : 'APAGADO: los PDFs quedan en "Por aprobar" hasta que pulses aprobar aquí.'}
+            </p>
+          </div>
+          <button
+            onClick={() =>
+              void guardarConfig({
+                autoEnviarDesdeExtension: !config.autoEnviarDesdeExtension,
+              })
+            }
+            disabled={savingConfig}
+            className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+              config.autoEnviarDesdeExtension
+                ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                : 'border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            {config.autoEnviarDesdeExtension ? 'AUTO ON' : 'APROBACIÓN'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              {config.pausaEnvios ? (
+                <PauseCircle className="h-4 w-4 text-rose-400" />
+              ) : (
+                <PlayCircle className="h-4 w-4 text-emerald-400" />
+              )}
+              Cola de despachos del bot WhatsApp
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {config.pausaEnvios
+                ? 'PAUSADO: el bot responde consultas pero no envía PDFs hasta reanudar.'
+                : 'ACTIVO: despacha la cola pendiente 1 por 1 con 18 s entre clientes.'}
+            </p>
+          </div>
+          <button
+            onClick={() =>
+              void guardarConfig({ pausaEnvios: !config.pausaEnvios })
+            }
+            disabled={savingConfig}
+            className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+              config.pausaEnvios
+                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            }`}
+          >
+            {config.pausaEnvios ? 'PAUSADO' : 'ACTIVO'}
+          </button>
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {[
+          { label: 'Por aprobar', value: conteos.porAprobar, color: 'text-amber-300' },
+          { label: 'En cola (saliendo)', value: conteos.pendientes, color: 'text-sky-300' },
+          { label: 'Enviados', value: conteos.enviados, color: 'text-emerald-300' },
+          { label: 'Fallidos', value: conteos.fallidos, color: 'text-rose-300' },
+          { label: 'Avisos de pago', value: conteos.pagosPendientes, color: 'text-purple-300' },
+        ].map((k) => (
+          <div
+            key={k.label}
+            className="rounded-xl border border-white/10 bg-slate-900/50 p-3.5"
+          >
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">
+              {k.label}
+            </div>
+            <div className={`mt-1 text-2xl font-extrabold ${k.color}`}>
+              {k.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-2">
+          <button
+            onClick={() => setTab('comprobantes')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'comprobantes'
+                ? 'bg-amber-400 text-slate-950'
+                : 'border border-white/10 bg-slate-900/60 text-slate-300'
+            }`}
+          >
+            <Send className="h-3.5 w-3.5" />
+            Envío de Comprobantes ({enviosWhatsApp.length})
+          </button>
+          <button
+            onClick={() => setTab('pagos')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'pagos'
+                ? 'bg-amber-400 text-slate-950'
+                : 'border border-white/10 bg-slate-900/60 text-slate-300'
+            }`}
+          >
+            <Wallet className="h-3.5 w-3.5" />
+            Avisos de Pago ({conteos.pagosPendientes})
+          </button>
+        </div>
+
+        {tab === 'comprobantes' && conteos.porAprobar > 0 && (
+          <button
+            onClick={() => void aprobarTodosPorAprobar()}
+            disabled={busyId === 'bulk'}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Aprobar y enviar los {conteos.porAprobar} pendientes
+          </button>
+        )}
+      </div>
+
+      {tab === 'comprobantes' ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            {[
+              ['todos', 'Todos'],
+              ['por_aprobar', 'Por aprobar'],
+              ['pendiente', 'En cola'],
+              ['enviado', 'Enviados'],
+              ['fallido', 'Fallidos'],
+            ].map(([val, lbl]) => (
+              <button
+                key={val}
+                onClick={() => setFiltroEstado(val)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                  filtroEstado === val
+                    ? 'bg-white/15 text-white'
+                    : 'bg-white/5 text-slate-400 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+            {enviosFiltrados.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">
+                No hay comprobantes en esta vista. Cuando la extensión declare un mes, aparecerán aquí.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {enviosFiltrados.map((n) => {
+                  const est = n.estado as string;
+                  const pdfUrl =
+                    typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : '';
+                  return (
+                    <div
+                      key={n.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-4 hover:bg-white/[0.02]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-white">
+                            {n.cliente_nombre || n.ruc}
+                          </span>
+                          <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                            {n.destinatario || 'Sin teléfono'}
+                          </span>
+                          {n.periodo && (
+                            <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                              {n.periodo}
+                            </span>
+                          )}
+                          <span className="rounded border border-white/10 px-2 py-0.5 text-[11px] uppercase text-slate-300">
+                            {est === 'por_aprobar' ? 'Por aprobar' : est}
+                          </span>
+                        </div>
+                        {n.error && (
+                          <div className="mt-1 text-xs text-rose-400">
+                            Error: {n.error}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {pdfUrl && (
+                          <a
+                            href={pdfUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            PDF
+                          </a>
+                        )}
+                        {(est === 'por_aprobar' || est === 'fallido') && (
+                          <button
+                            onClick={() => void aprobarEnvio(n.id)}
+                            disabled={busyId === n.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            {est === 'fallido' ? 'Reintentar' : 'Aprobar y enviar'}
+                          </button>
+                        )}
+                        {est === 'pendiente' && (
+                          <span className="inline-flex items-center gap-1 text-xs text-sky-300">
+                            <Clock className="h-3.5 w-3.5" />
+                            En cola
+                          </span>
+                        )}
+                        {est !== 'enviado' && est !== 'cancelado' && (
+                          <button
+                            onClick={() => void cambiarEstado(n.id, 'cancelado')}
+                            disabled={busyId === n.id}
+                            title="Cancelar"
+                            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+          {avisosPago.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-400">
+              No hay avisos de pago recibidos por WhatsApp todavía.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/5">
+              {avisosPago.map((n) => (
+                <div
+                  key={n.id}
+                  className="flex flex-wrap items-center justify-between gap-3 p-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-white">
+                        {n.cliente_nombre || n.destinatario}
+                      </span>
+                      <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                        {n.ruc}
+                      </span>
+                      <span className="rounded border border-white/10 px-2 py-0.5 text-[11px] uppercase text-slate-300">
+                        {n.estado}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
+                      {n.cuerpo}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => navigate('cobranza')}
+                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                    >
+                      Ir a Cobranza
+                    </button>
+                    {n.estado === 'pendiente' && (
+                      <button
+                        onClick={() => void cambiarEstado(n.id, 'enviado')}
+                        disabled={busyId === n.id}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Marcar revisado
+                      </button>
+                    )}
+                    {n.estado === 'pendiente' && (
+                      <button
+                        onClick={() => void cambiarEstado(n.id, 'cancelado')}
+                        disabled={busyId === n.id}
+                        className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-rose-300"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

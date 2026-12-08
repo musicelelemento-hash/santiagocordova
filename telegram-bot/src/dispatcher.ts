@@ -39,6 +39,7 @@ type Notificacion = {
     cuerpo: string;
     estado: string;
     periodo: string | null;
+    metadata?: Record<string, unknown> | null;
 };
 
 type Adjunto = { filename: string; contentBase64: string; mimeType: string } | null;
@@ -94,19 +95,31 @@ async function enviarEmailResend(to: string, subject: string, text: string, adju
     }
 }
 
-async function enviarWhatsApp(destino: string, mensaje: string): Promise<void> {
+async function enviarWhatsApp(destino: string, mensaje: string, pdfUrl?: string, filename?: string): Promise<void> {
     // Meta Cloud API (oficial y gratis hasta 1.000 conversaciones/mes).
     if (WA_PROVIDER === 'meta') {
         if (!WA_TOKEN || !WA_PHONE_ID) throw new Error('Meta: faltan WHATSAPP_TOKEN / WHATSAPP_PHONE_ID');
-        const res = await fetch(`https://graph.facebook.com/v20.0/${WA_PHONE_ID}/messages`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const bodyPayload = pdfUrl
+            ? {
+                messaging_product: 'whatsapp',
+                to: destino.replace(/^\+/, ''),
+                type: 'document',
+                document: {
+                    link: pdfUrl,
+                    filename: filename || 'Comprobante_SRI.pdf',
+                    ...(mensaje ? { caption: mensaje.slice(0, 1024) } : {}),
+                },
+            }
+            : {
                 messaging_product: 'whatsapp',
                 to: destino.replace(/^\+/, ''),
                 type: 'text',
                 text: { body: mensaje },
-            }),
+            };
+        const res = await fetch(`https://graph.facebook.com/v21.0/${WA_PHONE_ID}/messages`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload),
         });
         if (!res.ok) throw new Error(`Meta respondió ${res.status}: ${(await res.text()).slice(0, 120)}`);
         return;
@@ -124,15 +137,15 @@ async function enviarWhatsApp(destino: string, mensaje: string): Promise<void> {
         return;
     }
 
-    // Contrato genérico: POST { to, message } con Bearer.
+    // Contrato genérico / Cloudflare Worker (/whatsapp/send): POST { to, message, pdfUrl?, filename? }
     if (!WA_URL) throw new Error('WhatsApp no configurado (WHATSAPP_API_URL)');
     const res = await fetch(WA_URL, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            ...(WA_TOKEN ? { Authorization: `Bearer ${WA_TOKEN}` } : {}),
+            ...(WA_TOKEN ? { Authorization: `Bearer ${WA_TOKEN}`, 'X-Custom-Auth': WA_TOKEN } : {}),
         },
-        body: JSON.stringify({ to: destino, message: mensaje }),
+        body: JSON.stringify({ to: destino, message: mensaje, pdfUrl, filename }),
     });
     if (!res.ok) throw new Error(`WhatsApp respondió ${res.status}`);
 }
@@ -149,7 +162,7 @@ export async function despacharNotificaciones(): Promise<{ enviadas: number; fal
     const ahora = new Date().toISOString();
     const { data, error } = await supabase
         .from('notifications')
-        .select('id,ruc,cliente_nombre,canal,tipo,destinatario,asunto,cuerpo,estado,periodo')
+        .select('id,ruc,cliente_nombre,canal,tipo,destinatario,asunto,cuerpo,estado,periodo,metadata')
         .or(`estado.eq.pendiente,and(estado.eq.programado,programada_para.lte.${ahora})`)
         .order('created_at', { ascending: true })
         .limit(50);
@@ -204,14 +217,17 @@ export async function despacharNotificaciones(): Promise<{ enviadas: number; fal
             }
 
             if (n.canal === 'whatsapp') {
-                if (!WA_URL) {
-                    console.warn('[NOTIF] WhatsApp pendiente: falta WHATSAPP_API_URL en el bot.');
+                const tieneMeta = WA_PROVIDER === 'meta' && Boolean(WA_TOKEN && WA_PHONE_ID);
+                if (!WA_URL && !tieneMeta) {
+                    console.warn('[NOTIF] WhatsApp pendiente: falta WHATSAPP_API_URL o credenciales Meta.');
                     saltadas += 1;
                     continue;
                 }
                 const destino = String(n.destinatario || '').replace(/[^\d+]/g, '');
                 if (destino.length < 9) throw new Error('sin teléfono válido');
-                await enviarWhatsApp(destino, n.cuerpo || '');
+                const pdfUrl = typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined;
+                const filename = n.periodo ? `Declaracion_IVA_${n.ruc}_${n.periodo}.pdf` : undefined;
+                await enviarWhatsApp(destino, n.cuerpo || '', pdfUrl, filename);
                 await supabase.from('clients').update({
                     is_notified_whatsapp: true,
                     notified_whatsapp_at: new Date().toISOString(),

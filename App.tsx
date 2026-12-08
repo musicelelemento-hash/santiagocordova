@@ -1,11 +1,11 @@
-﻿import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import {
   Home, Users, LayoutGrid, Kanban, Box, KeyRound, ShoppingBag,
   FileSpreadsheet, Key, Coins, Wallet, BarChart, FileText, CheckCircle,
   CalendarDays, ShoppingCart, Globe, Settings, History, ArrowRightLeft,
   Search, Sun, Moon, Zap, X, ArrowRight, Menu, TrendingUp, Copy, Check,
   UserPlus, Pin, Bot, Activity,
-  Bell, ExternalLink, MoreHorizontal, Rocket } from 'lucide-react';
+  Bell, ExternalLink, MoreHorizontal, Rocket, MessageCircle } from 'lucide-react';
 import { Logo } from './Logo';
 import { Clock } from './components/ui/Clock';
 import { NotificationBell } from './components/layout/NotificationBell';
@@ -27,7 +27,7 @@ import { recordScreenVisit, getMostUsedScreens, getDefaultStartScreen, setDefaul
 import type { Session } from '@supabase/supabase-js';
 
 // Pantallas internas válidas para deep-linking (?screen=). 'scanner' se excluye por no tener renderer propio.
-const VALID_SCREENS: Screen[] = ['hoy', 'crecer', 'home', 'telegram_bot', 'clients', 'declaraciones', 'bucle', 'tasks', 'reports', 'settings', 'cobranza', 'calendar', 'web_orders', 'audit_log', 'sri_facturacion', 'migracion_zifact', 'firmas', 'facturadores', 'cotizaciones', 'caja_chica', 'crm_pipeline'];
+const VALID_SCREENS: Screen[] = ['hoy', 'crecer', 'home', 'telegram_bot', 'whatsapp', 'notificaciones', 'clients', 'declaraciones', 'bucle', 'tasks', 'reports', 'settings', 'cobranza', 'calendar', 'web_orders', 'audit_log', 'sri_facturacion', 'migracion_zifact', 'firmas', 'facturadores', 'cotizaciones', 'caja_chica', 'crm_pipeline'];
 
 // Lazy-loaded heavy modules & admin screens
 const CrecerScreen = React.lazy(() => import('./screens/CrecerScreen').then(m => ({ default: m.CrecerScreen })));
@@ -55,6 +55,8 @@ const CotizacionesScreen = React.lazy(() => import('./screens/CotizacionesScreen
 const CajaChicaScreen = React.lazy(() => import('./screens/CajaChicaScreen').then(m => ({ default: m.CajaChicaScreen })));
 const CrmPipelineScreen = React.lazy(() => import('./screens/CrmPipelineScreen').then(m => ({ default: m.CrmPipelineScreen })));
 const TelegramBotScreen = React.lazy(() => import('./screens/TelegramBotScreen').then(m => ({ default: m.TelegramBotScreen })));
+const WhatsAppScreen = React.lazy(() => import('./screens/WhatsAppScreen').then(m => ({ default: m.WhatsAppScreen })));
+const NotificacionesScreen = React.lazy(() => import('./screens/NotificacionesScreen').then(m => ({ default: m.NotificacionesScreen })));
 const AdaptadorConvert = React.lazy(() => import('./components/features/AdaptadorConvert').then(m => ({ default: m.AdaptadorConvert })));
 const GlobalUploadModal = React.lazy(() => import('./components/features/GlobalUploadModal').then(m => ({ default: m.GlobalUploadModal })));
 const SalesComboModal = React.lazy(() => import('./components/features/SalesComboModal').then(m => ({ default: m.SalesComboModal })));
@@ -745,6 +747,8 @@ const [appState, setAppState] = useState<AppState>(() => {
         />
       );
       case 'bucle': return <LoopDeclaracionesScreen navigate={navigate} theme={theme === 'dark' ? 'dark' : 'light'} />;
+      case 'whatsapp': return <WhatsAppScreen navigate={navigate} />;
+      case 'notificaciones': return <NotificacionesScreen navigate={navigate} clients={clients} />;
       case 'calendar': return <CalendarScreen navigate={navigate} />;
       case 'reports': return <ReportsScreen navigate={navigate} />;
       case 'cobranza': return <CobranzaScreen navigate={navigate} />;
@@ -792,6 +796,8 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'crecer', icon: Rocket, label: 'Crecer' },
     { screen: 'home', icon: Home, label: 'Panel completo' },
     { screen: 'telegram_bot', icon: Bot, label: 'Baku' },
+    { screen: 'whatsapp', icon: MessageCircle, label: 'WhatsApp' },
+    { screen: 'notificaciones', icon: Bell, label: 'Notificaciones' },
     { screen: 'declaraciones', icon: LayoutGrid, label: 'Declaraciones SRI', count: pendingDeclarationsCount },
     { screen: 'bucle', icon: Activity, label: 'Bucle Mensual' },
     { screen: 'clients', icon: Users, label: 'Directorio Clientes' },
@@ -811,7 +817,7 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'migracion_zifact', icon: ArrowRightLeft, label: 'Conversor Excel', onClick: () => navigate('migracion_zifact') },
     { screen: 'landing', icon: Globe, label: 'Sitio Público' },
   ] as any[]);
-  const MENU_ESENCIAL = ['hoy', 'crecer', 'declaraciones', 'clients', 'cobranza', 'firmas', 'tasks', 'telegram_bot'];
+  const MENU_ESENCIAL = ['hoy', 'crecer', 'declaraciones', 'clients', 'cobranza', 'firmas', 'tasks', 'telegram_bot', 'whatsapp', 'notificaciones'];
   const navItems = ([
     ...(menuCompleto ? todosLosItems : todosLosItems.filter(i => MENU_ESENCIAL.includes(i.screen))),
     { screen: 'mas_herramientas', icon: MoreHorizontal, label: menuCompleto ? 'Menú simple' : `Más herramientas (${todosLosItems.length - MENU_ESENCIAL.length})` },
