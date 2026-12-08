@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowRight, BadgeCheck, CalendarClock, CheckCircle2,
-  CircleDot, Clock, Eye, Gauge, Info, LayoutGrid, Maximize2, Minimize2,
+  CircleDot, Clock, Eye, Gauge, Info, LayoutGrid, Maximize2, MessageCircle, Minimize2,
   Pause, Play, Search, ShieldAlert, Sparkles, Square, Timer, TrendingUp,
   Wifi, WifiOff, X, KeyRound
 } from 'lucide-react';
@@ -286,6 +286,22 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
     () => estimarMsRestantes(resumen.listos.length, historial),
     [resumen.listos.length, historial]
   );
+
+  /**
+   * Declarados del período que todavía NO tienen aviso por WhatsApp. Cruza
+   * con la misma marca que usa la pantalla de WhatsApp (`isNotifiedWhatsApp`),
+   * para que los dos menús no digan cosas distintas.
+   */
+  const avisosPendientes = useMemo(() => {
+    return (resumen.declarados || []).filter((item) => {
+      const decl = (item.cliente.declarations || []).find((d) => {
+        const p = String(d.period || '').split(':')[0].trim();
+        const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+        return p === periodo && tipo === 'IVA';
+      });
+      return !decl || !decl.isNotifiedWhatsApp;
+    }).length;
+  }, [resumen.declarados, periodo]);
 
   // ── Cronómetro ──
   useEffect(() => {
@@ -607,6 +623,23 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
               <span className="text-amber-500">· faltan ≈ {formatearDuracion(estimadoRestante)}</span>
             )}
           </div>
+
+          {resumen.declarados.length > 0 && (
+            <button
+              onClick={() => navigate('whatsapp')}
+              title="Abre el centro de WhatsApp con el estado de los avisos del período"
+              className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-bold transition-colors ${
+                avisosPendientes > 0
+                  ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-300 hover:bg-sky-500/20'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/20'
+              }`}
+            >
+              <MessageCircle size={11} />
+              {avisosPendientes > 0
+                ? `${avisosPendientes} declarado(s) sin aviso por WhatsApp`
+                : 'Avisos por WhatsApp al día'}
+            </button>
+          )}
 
           {pulso && (
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-50/80 dark:bg-black/20 px-3 py-2">
