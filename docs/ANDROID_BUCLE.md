@@ -18,6 +18,7 @@
 |---|---|---|---|
 | **Quetta Browser** | ✅ Chrome Web Store | ✅ | Fork Chromium activo; el reemplazo más directo de Kiwi |
 | **Helium Browser** | ✅ Chrome Web Store | ✅ | Fork Chromium open-source |
+| **Lemur Browser** (Konova Co., `com.lemurbrowser.exts`) | ✅ Chrome/Edge Store + local | ✅ | Agregado 08-dic-2026 — Chromium, mencionado junto a Kiwi/Yandex como alternativa vigente; misma app sirve para tablet y celular |
 | **Yandex Browser** | ✅ | ✅ | Funciona bien; tema privacidad/país |
 | **Edge Canary (Android)** | ⚠️ experimental | ⚠️ | Puede romperse entre builds |
 | **Firefox Android** | ✅ addons.mozilla.org | ✅ (WebExtensions) | Oficial, pero **hay que portar** la extensión (APIs `browser.*`, sin `chrome.*` directo) |
