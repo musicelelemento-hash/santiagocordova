@@ -10,6 +10,9 @@ export interface ExtensionItem {
     id: string;
     name: string;
     version: string;
+    /** Fecha (AAAA-MM-DD) de la última vez que se regeneró el .zip — para que
+     * una descarga vieja se note a simple vista, no sólo en el número de versión. */
+    lastUpdated: string;
     category: string;
     description: string;
     zipFileName: string;
@@ -28,6 +31,7 @@ export const SRI_EXTENSIONS_LIST: ExtensionItem[] = [
         id: 'sri-anexo-gastos',
         name: 'SRI - Llenador Anexo Gastos Personales',
         version: '1.0.0',
+        lastUpdated: '2026-10-05',
         category: 'Anexo Gastos',
         description: 'Automatiza el llenado del Anexo de Gastos Personales en el portal del SRI. Clasifica facturas electrónicas en Salud, Educación, Alimentación, Vestimenta, Vivienda y Turismo, llenando automáticamente las casillas oficiales.',
         zipFileName: 'sri-anexo-gastos-personales.zip',
@@ -49,6 +53,7 @@ export const SRI_EXTENSIONS_LIST: ExtensionItem[] = [
         id: 'sri-anulador-pdf',
         name: 'SRI Llenador - Anulación de Comprobantes PDF',
         version: '1.0.0',
+        lastUpdated: '2026-10-05',
         category: 'Anulación Facturas',
         description: 'Sube una o varias facturas PDF. La extensión extrae la Clave de Acceso, Número de Autorización, RUC y Razón Social, llenando automáticamente la Solicitud de Anulación de Comprobantes en el SRI.',
         zipFileName: 'sri-anulador-pdf-comprobantes.zip',
@@ -68,10 +73,11 @@ export const SRI_EXTENSIONS_LIST: ExtensionItem[] = [
     },
     {
         id: 'sri-extractor-iva',
-        name: 'SRI Extractor & Automatización Declaración IVA',
-        version: '1.0.0',
+        name: 'Nueva Luz 3.0 — Extractor & Automatización IVA',
+        version: '3.7.16',
+        lastUpdated: '2026-12-08',
         category: 'Declaración IVA',
-        description: 'Extrae, suma y clasifica automáticamente las facturas emitidas y recibidas (con IVA 15%/12%, tarifa 0%, retenciones), autocompletando las casillas del formulario de IVA de personas naturales y sociedades.',
+        description: 'Extrae facturas, retenciones y notas de crédito del portal del SRI, clasifica cada compra por tarifa (15%/5%/0%) y por derecho a crédito tributario (500 vs 502), y llena el Formulario 2011 completo. Nunca envía una declaración si los datos no se extrajeron de verdad.',
         zipFileName: 'sri-extractor-declaracion-iva.zip',
         zipPath: '/extensions/sri-extractor-declaracion-iva.zip',
         icon: Zap,
@@ -79,15 +85,27 @@ export const SRI_EXTENSIONS_LIST: ExtensionItem[] = [
         gradient: 'from-emerald-500/20 via-emerald-500/5 to-transparent border-emerald-500/30',
         badge: 'Extractor & IVA',
         features: [
-            'Extracción instantánea de comprobantes del portal SRI',
-            'Consolidado automático con discriminación de tarifas IVA y retenciones',
-            'Inyección directa de totales al formulario de declaración de IVA',
-            'Exportación de reportes limpios a Excel/JSON para sincronizar con la web'
+            'Extracción de comprobantes recibidos, retenciones y notas de crédito del portal SRI',
+            'Clasifica cada compra por tarifa (15% / 5% / 0%) y separa lo que da crédito tributario (500) de lo que no (502)',
+            'Llenado completo de Ventas, Compras, Retenciones y Resumen — con un freno automático si falta algún dato real',
+            '"Solo llenar" para revisar antes de enviar, o modo lote para declarar varios clientes seguidos',
+            'Respaldo del comprobante de declaración y sincronización con el panel de SantiagoCordova.com'
         ],
         connectionMethod: 'Exporta la sabana de ventas/compras hacia el módulo de Declaraciones e IVA del sistema.',
         targetUrl: 'https://srienlinea.sri.gob.ec/'
     }
 ];
+
+/** Cuántos días pasaron desde `lastUpdated` y cómo mostrarlo — para que un
+ * .zip desactualizado se note con sólo mirar la tarjeta, no abriendo el ZIP. */
+function diasDesdeActualizacion(fechaIso: string): { texto: string; vieja: boolean } {
+    const dias = Math.round((Date.now() - new Date(fechaIso + 'T00:00:00').getTime()) / 86400000);
+    const fechaTexto = new Date(fechaIso + 'T00:00:00').toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' });
+    if (dias <= 0) return { texto: `Actualizado hoy`, vieja: false };
+    if (dias === 1) return { texto: `Actualizado ayer`, vieja: false };
+    if (dias <= 30) return { texto: `Actualizado hace ${dias} días`, vieja: false };
+    return { texto: `Actualizado el ${fechaTexto}`, vieja: dias > 45 };
+}
 
 export const SriExtensionsStore: React.FC = () => {
     const { toast } = useToast();
@@ -176,10 +194,19 @@ export const SriExtensionsStore: React.FC = () => {
                                 </div>
 
                                 <div>
-                                    <div className="flex items-center gap-2 mb-1">
+                                    <div className="flex items-center gap-2 mb-1 flex-wrap">
                                         <span className="text-[9px] font-mono font-bold text-slate-400 uppercase tracking-widest">{ext.category}</span>
                                         <span className="text-slate-600">•</span>
-                                        <span className="text-[9px] font-mono font-bold text-emerald-400">{ext.version}</span>
+                                        <span className="text-[9px] font-mono font-bold text-emerald-400">v{ext.version}</span>
+                                        <span className="text-slate-600">•</span>
+                                        {(() => {
+                                            const { texto, vieja } = diasDesdeActualizacion(ext.lastUpdated);
+                                            return (
+                                                <span className={`text-[9px] font-mono font-bold ${vieja ? 'text-amber-400' : 'text-slate-400'}`}>
+                                                    {texto}
+                                                </span>
+                                            );
+                                        })()}
                                     </div>
                                     <h3 className="text-lg font-black text-white tracking-tight group-hover:text-amber-400 transition-colors">
                                         {ext.name}
