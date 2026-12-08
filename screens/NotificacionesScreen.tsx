@@ -41,7 +41,7 @@ interface NotificacionesScreenProps {
   clients: Client[];
 }
 
-type Tab = 'bandeja' | 'periodo' | 'pagos';
+type Tab = 'bandeja' | 'periodo' | 'pagos' | 'telefono';
 type FiltroEstado = 'todos' | 'por_aprobar' | EstadoNotificacion;
 type FiltroCanal = 'todos' | CanalNotificacion;
 type VistaPeriodo = 'todos' | 'declarados' | 'sin_declarar';
@@ -218,6 +218,9 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [tab, setTab] = useState<Tab>('bandeja');
+  const [telInputs, setTelInputs] = useState<Record<string, string>>({});
+  const [guardandoTel, setGuardandoTel] = useState<string | null>(null);
+  const [telRecienGuardados, setTelRecienGuardados] = useState<string[]>([]);
 
   // Bandeja
   const [filtroCanal, setFiltroCanal] = useState<FiltroCanal>('todos');
@@ -496,6 +499,109 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
     }
   };
 
+  /**
+   * Declaraciones listas para enviar que NO llegan a la cola porque al cliente
+   * le falta el teléfono. Es la razón número uno de «declaro y no aparece en el
+   * menú de WhatsApp»: sin número no hay a dónde mandar. Acá se carga el número
+   * y se encola en el mismo paso.
+   */
+  interface FilaSinTelefono {
+    client: Client;
+    decl: Declaration;
+    periodo: string;
+    pdf: string;
+  }
+
+  const faltanTelefono = useMemo<FilaSinTelefono[]>(() => {
+    // Sólo los últimos meses: no tiene sentido cargar el teléfono para una
+    // declaración de hace un año (esas se mandan a mano desde «Por período»).
+    const hace3Meses = new Date();
+    hace3Meses.setMonth(hace3Meses.getMonth() - 3);
+    const limite = `${hace3Meses.getFullYear()}-${String(hace3Meses.getMonth() + 1).padStart(2, '0')}`;
+    const normalizarPeriodo = (p?: string | null): string => {
+      const m = String(p || '').trim().match(/^(\d{4})-(\d{1,2})/);
+      return m ? `${m[1]}-${String(Number(m[2])).padStart(2, '0')}` : String(p || '').slice(0, 7);
+    };
+    const yaAvisado = new Set(
+      notificaciones
+        .filter((n) => n.tipo === 'declaracion' && n.canal === 'whatsapp')
+        .map((n) => `${n.ruc}|${periodoLimpio(n.periodo)}`),
+    );
+    const filas: FilaSinTelefono[] = [];
+    for (const client of clients) {
+      if (!esClienteActivo(client)) continue;
+      if (telefonoDe(client)) continue;
+      if (telRecienGuardados.includes(client.ruc)) continue;
+      const declsIva = (client.declarations || []).filter((d) => {
+        const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+        if (tipo !== 'IVA') return false;
+        if (normalizarPeriodo(d.period) < limite) return false;
+        const contenido = String(d.proof_file?.content || '');
+        return Boolean(d.proof_file?.url) || contenido.length > 200;
+      });
+      if (!declsIva.length) continue;
+      declsIva.sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')));
+      const decl = declsIva[0];
+      const periodo = periodoLimpio(decl.period);
+      if (!periodo) continue;
+      if (yaAvisado.has(`${client.ruc}|${periodo}`)) continue;
+      filas.push({ client, decl, periodo, pdf: pdfDeDeclaracion(decl) });
+    }
+    filas.sort((a, b) => b.periodo.localeCompare(a.periodo));
+    return filas;
+  }, [clients, notificaciones, telRecienGuardados]);
+
+  const guardarTelefonoYEncolar = async (fila: FilaSinTelefono) => {
+    const ruc = fila.client.ruc;
+    const escrito = String(telInputs[ruc] || '').trim();
+    const digitos = escrito.replace(/\D/g, '');
+    let tel = '';
+    if (digitos.length === 10 && digitos.startsWith('0')) tel = `593${digitos.slice(1)}`;
+    else if (digitos.length === 9) tel = `593${digitos}`;
+    else if (digitos.length === 12 && digitos.startsWith('593')) tel = digitos;
+    if (!tel) {
+      avisar('Teléfono inválido: escribí 09XXXXXXXX (10 dígitos) o 5939XXXXXXXX.');
+      return;
+    }
+    setGuardandoTel(ruc);
+    try {
+      const actuales = Array.isArray(fila.client.phones)
+        ? fila.client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
+        : [];
+      const { error } = await supabase
+        .from('clients')
+        .update({ phones: Array.from(new Set([...actuales, escrito])) })
+        .eq('id', fila.client.id);
+      if (error) throw error;
+      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo);
+      await crearNotificaciones([
+        {
+          ruc,
+          cliente_nombre: fila.client.name || '',
+          canal: 'whatsapp',
+          tipo: 'declaracion',
+          destinatario: tel,
+          asunto,
+          cuerpo,
+          periodo: fila.periodo,
+          metadata: {
+            source: 'web_notificaciones_telefono',
+            pdfUrl: /^https?:\/\//i.test(fila.pdf) ? fila.pdf : null,
+          },
+        },
+      ]);
+      setTelRecienGuardados((prev) => [...prev, ruc]);
+      await cargarNotificaciones(true);
+      avisar(
+        `Teléfono guardado para ${fila.client.name}. El bot envía el comprobante en menos de un minuto.`,
+      );
+    } catch (e) {
+      avisar(`No se pudo guardar el teléfono: ${mensajeDeError(e)}`);
+    } finally {
+      setGuardandoTel(null);
+    }
+  };
+
   const limpiarFiltros = () => {
     setFiltroCanal('todos');
     setFiltroEstado('todos');
@@ -544,6 +650,22 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
           No se pudo leer la tabla <span className="font-mono">notifications</span>: {errorCarga}
           {' '}La sesión debe estar iniciada (RLS sólo deja leer al rol autenticado).
         </div>
+      )}
+
+      {/* Por qué una declaración "no aparece" en la cola de WhatsApp */}
+      {faltanTelefono.length > 0 && (
+        <button
+          onClick={() => setTab('telefono')}
+          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left text-xs text-amber-200 hover:bg-amber-500/15"
+        >
+          <span>
+            ⚠️ <strong>{faltanTelefono.length}</strong> declaración(es) ya presentada(s) y con PDF no se
+            pueden enviar por WhatsApp: al cliente le falta el teléfono. Cargalo y se envía solo.
+          </span>
+          <span className="shrink-0 rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950">
+            Cargar teléfonos
+          </span>
+        </button>
       )}
 
       {/* KPIs */}
@@ -628,6 +750,17 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
         >
           <Wallet className="h-3.5 w-3.5" />
           Pagos{pagosPendientes > 0 ? ` (${pagosPendientes})` : ''}
+        </button>
+        <button
+          onClick={() => setTab('telefono')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+            tab === 'telefono'
+              ? 'bg-amber-400 text-slate-950'
+              : 'border border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
+          }`}
+        >
+          <MessageCircle className="h-3.5 w-3.5" />
+          Falta teléfono{faltanTelefono.length > 0 ? ` (${faltanTelefono.length})` : ''}
         </button>
       </div>
 
@@ -1074,6 +1207,89 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─────────────────────── FALTA TELÉFONO ─────────────────────── */}
+      {tab === 'telefono' && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100">
+            Estas declaraciones <strong>ya están presentadas y tienen PDF</strong>, pero no se pueden enviar
+            por WhatsApp porque al cliente le falta el teléfono. Escribí el número: se guarda en la ficha y
+            se encola el aviso en el mismo paso, y el bot lo manda en menos de un minuto.
+          </div>
+          {faltanTelefono.length === 0 ? (
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+              <Vacio
+                titulo="No falta ningún teléfono"
+                detalle="Todas las declaraciones con PDF ya tienen teléfono cargado o ya tienen aviso por WhatsApp. Cuando declares un cliente sin teléfono, aparece acá."
+              />
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 text-[11px] uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2.5">Cliente</th>
+                    <th className="px-3 py-2.5">Período</th>
+                    <th className="px-3 py-2.5">Comprobante</th>
+                    <th className="px-3 py-2.5">WhatsApp del cliente</th>
+                    <th className="px-3 py-2.5" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {faltanTelefono.map((f) => (
+                    <tr
+                      key={`${f.client.ruc}|${f.periodo}`}
+                      className="border-b border-white/5 hover:bg-white/[0.02]"
+                    >
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-white">{f.client.name}</div>
+                        <div className="font-mono text-[11px] text-slate-400">{f.client.ruc}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-200">{nombrePeriodo(f.periodo)}</td>
+                      <td className="px-3 py-2.5">
+                        {f.pdf ? (
+                          <a
+                            href={f.pdf}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-200 hover:bg-white/10"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Ver PDF
+                          </a>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <input
+                          value={telInputs[f.client.ruc] || ''}
+                          onChange={(e) =>
+                            setTelInputs((prev) => ({ ...prev, [f.client.ruc]: e.target.value }))
+                          }
+                          placeholder="09XXXXXXXX"
+                          inputMode="tel"
+                          className="w-36 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/40 focus:outline-none"
+                        />
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <button
+                          onClick={() => void guardarTelefonoYEncolar(f)}
+                          disabled={guardandoTel === f.client.ruc}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {guardandoTel === f.client.ruc ? 'Guardando…' : 'Guardar y enviar'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

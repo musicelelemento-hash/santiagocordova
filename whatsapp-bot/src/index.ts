@@ -1942,7 +1942,7 @@ void cargarMapaLid();
 void iniciarWhatsApp();
 setInterval(() => void procesarColaWhatsApp(), INTERVALO_COLA_MS);
 setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
-setInterval(() => void reconciliarDeclaracionesAVisos(), 5 * 60_000);
+setInterval(() => void reconciliarDeclaracionesAVisos(), 2 * 60_000);
 setInterval(async () => {
   await comprobarResend();
   await publicarEstadoCanales();

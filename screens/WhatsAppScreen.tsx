@@ -387,6 +387,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
             {enviosFiltrados.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-400">
                 No hay comprobantes en esta vista. Cuando la extensión declare un mes, aparecerán aquí.
+                Si declaraste y no aparece nada, revisá <strong>Notificaciones → «Falta teléfono»</strong>:
+                al cliente puede faltarle el celular cargado (sin número no hay a dónde enviar).
               </div>
             ) : (
               <div className="divide-y divide-white/5">
