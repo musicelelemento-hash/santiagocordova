@@ -1,3 +1,4 @@
+﻿import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -751,6 +752,45 @@ type ChatRegistro = {
 const conversaciones = new Map<string, ChatRegistro>();
 const MAX_CHATS_MEMORIA = 200;
 const MAX_MENSAJES_CHAT = 30;
+const ARCHIVO_CONVERSACIONES = path.resolve(__dirname, '../conversaciones.json');
+let guardadoConversacionesPendiente: NodeJS.Timeout | null = null;
+
+/** La bandeja sobrevive a un reinicio del bot. */
+function cargarConversacionesDeDisco(): void {
+  try {
+    if (!fs.existsSync(ARCHIVO_CONVERSACIONES)) return;
+    const raw = JSON.parse(fs.readFileSync(ARCHIVO_CONVERSACIONES, 'utf8'));
+    for (const c of Array.isArray(raw?.chats) ? raw.chats : []) {
+      if (!c?.jid) continue;
+      conversaciones.set(String(c.jid), {
+        jid: String(c.jid),
+        telefono: String(c.telefono || ''),
+        nombre: String(c.nombre || ''),
+        ultimoTexto: String(c.ultimoTexto || ''),
+        ultimaVez: Number(c.ultimaVez) || 0,
+        mensajes: Array.isArray(c.mensajes) ? c.mensajes.slice(-MAX_MENSAJES_CHAT) : [],
+      });
+    }
+  } catch {
+    /* si el archivo está roto se empieza vacío */
+  }
+}
+
+function guardarConversacionesEnDisco(): void {
+  if (guardadoConversacionesPendiente) return;
+  guardadoConversacionesPendiente = setTimeout(() => {
+    guardadoConversacionesPendiente = null;
+    try {
+      fs.writeFileSync(
+        ARCHIVO_CONVERSACIONES,
+        JSON.stringify({ chats: [...conversaciones.values()] }),
+        'utf8'
+      );
+    } catch {
+      /* sin disco escribible: sigue en memoria */
+    }
+  }, 2000);
+}
 
 function registrarMensajeEnChat(
   jid: string,
@@ -786,13 +826,17 @@ function registrarMensajeEnChat(
     )[0];
     if (masViejo) conversaciones.delete(masViejo[0]);
   }
+  guardarConversacionesEnDisco();
 }
+
+cargarConversacionesDeDisco();
 
 function actualizarDatosChat(jid: string, datos: { nombre?: string; telefono?: string }): void {
   const registro = conversaciones.get(jid);
   if (!registro) return;
   if (datos.nombre) registro.nombre = datos.nombre;
   if (datos.telefono) registro.telefono = datos.telefono;
+  guardarConversacionesEnDisco();
 }
 
 function textoDeContenido(contenido: Record<string, unknown>): string {
@@ -2476,6 +2520,13 @@ http
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cabecerasCors);
       res.end();
+      return;
+    }
+    // Si viene de una web, la única autorizada es la del estudio. Sin esto,
+    // cualquier página podría mandar mensajes por este puerto local (el
+    // navegador deja mandar POST «simples» sin preflight).
+    if (origen && !origenPermitido) {
+      responder(403, { ok: false, error: 'Origen no permitido' });
       return;
     }
     let ruta: URL;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -50,6 +50,25 @@ const DATOS_PAGO_DEFAULT = [
   'RUC: 0705787745001',
 ].join('\n');
 
+/** Servidor local que expone el bot para la bandeja de conversaciones. */
+const BOT_LOCAL_URL = 'http://127.0.0.1:3901';
+
+interface MensajeConversacion {
+  de: 'cliente' | 'bot' | 'vos';
+  texto: string;
+  ts: number;
+}
+
+interface Conversacion {
+  jid: string;
+  telefono: string;
+  nombre: string;
+  ultimoTexto: string;
+  ultimaVez: number;
+  controlHasta: number;
+  mensajes: MensajeConversacion[];
+}
+
 /**
  * «Por aprobar» hoy se representa con `estado: 'programado'` + `programada_para: null`
  * + `metadata.pendienteAprobacion` (el CHECK de la base NO acepta 'por_aprobar').
@@ -77,6 +96,104 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [plantillaCuerpo, setPlantillaCuerpo] = useState(PLANTILLA_DEFAULT);
   const [datosPago, setDatosPago] = useState(DATOS_PAGO_DEFAULT);
   const [guardandoPlantilla, setGuardandoPlantilla] = useState(false);
+
+  // ── Bandeja de conversaciones (tomar control del bot) ──
+  const [conversaciones, setConversaciones] = useState<Conversacion[]>([]);
+  const [botLocalOk, setBotLocalOk] = useState<boolean | null>(null);
+  const [chatActivo, setChatActivo] = useState<string | null>(null);
+  const [respuestaManual, setRespuestaManual] = useState('');
+  const [enviandoManual, setEnviandoManual] = useState(false);
+  const [minutosControl, setMinutosControl] = useState(60);
+  const [tickChats, setTickChats] = useState(0);
+  const [baseBotOk, setBaseBotOk] = useState(BOT_LOCAL_URL);
+
+  const cargarConversaciones = useCallback(async () => {
+    for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
+      try {
+        const res = await fetch(`${base}/chats`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('sin respuesta');
+        const data = (await res.json()) as {
+          whatsappConnected?: boolean;
+          chats?: Conversacion[];
+        };
+        const chats = Array.isArray(data?.chats) ? data.chats : [];
+        setBaseBotOk(base);
+        setConversaciones(chats);
+        setBotLocalOk(Boolean(data?.whatsappConnected));
+        setChatActivo((prev) => {
+          if (prev && chats.some((c) => c.jid === prev)) return prev;
+          return chats[0]?.jid || null;
+        });
+        return;
+      } catch {
+        // Se prueba el siguiente host (127.0.0.1 / localhost)
+      }
+    }
+    setBotLocalOk(false);
+  }, []);
+
+  useEffect(() => {
+    void cargarConversaciones();
+    const id = window.setInterval(() => void cargarConversaciones(), 8000);
+    return () => window.clearInterval(id);
+  }, [cargarConversaciones, tickChats]);
+
+  const chatVisible = useMemo(
+    () => conversaciones.find((c) => c.jid === chatActivo) || null,
+    [conversaciones, chatActivo],
+  );
+
+  const nombreDeChat = (c: Conversacion): string =>
+    c.nombre || c.telefono || String(c.jid).split('@')[0] || 'Chat';
+
+  const controlActivo = Boolean(
+    chatVisible && chatVisible.controlHasta && chatVisible.controlHasta > Date.now(),
+  );
+
+  const enviarRespuestaManual = async () => {
+    const texto = respuestaManual.trim();
+    if (!texto || !chatVisible) return;
+    setEnviandoManual(true);
+    try {
+      const res = await fetch(`${baseBotOk}/chats/enviar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid: chatVisible.jid, texto }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) throw new Error(data?.error || 'No se pudo enviar.');
+      setRespuestaManual('');
+      await cargarConversaciones();
+    } catch (e) {
+      setFeedback(
+        `No se pudo enviar: ${e instanceof Error ? e.message : 'revisá que el bot esté corriendo'}`,
+      );
+      setTimeout(() => setFeedback(null), 4000);
+    } finally {
+      setEnviandoManual(false);
+    }
+  };
+
+  const controlarChat = async (minutos: number) => {
+    if (!chatVisible) return;
+    try {
+      await fetch(`${baseBotOk}/chats/control`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid: chatVisible.jid, minutos }),
+      });
+      setFeedback(
+        minutos > 0
+          ? `Chat tomado por ${minutos} min: el bot no responde ese número.`
+          : 'Chat devuelto al bot.',
+      );
+      setTimeout(() => setFeedback(null), 3000);
+      await cargarConversaciones();
+    } catch {
+      setFeedback('No se pudo cambiar el control del chat.');
+      setTimeout(() => setFeedback(null), 3000);
+    }
+  };
 
   const cargarTodo = useCallback(async () => {
     setLoading(true);
@@ -521,6 +638,169 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           </div>
         </div>
       )}
+
+      {/* Bandeja de conversaciones: responder a mano */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="text-sm font-semibold text-white">
+              Conversaciones · responder a mano
+            </div>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${botLocalOk ? 'bg-emerald-400' : 'bg-rose-400'}`}
+            />
+            <span className="text-[10px] text-slate-400">
+              {botLocalOk === null
+                ? 'conectando…'
+                : botLocalOk
+                  ? 'bot conectado'
+                  : 'bot no detectado'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={minutosControl}
+              onChange={(e) => setMinutosControl(Number(e.target.value))}
+              className="rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-200"
+            >
+              <option value={30}>30 min</option>
+              <option value={60}>1 hora</option>
+              <option value={120}>2 horas</option>
+              <option value={480}>8 horas</option>
+            </select>
+            <button
+              onClick={() => setTickChats((n) => n + 1)}
+              className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-slate-300 hover:bg-white/10"
+            >
+              Actualizar
+            </button>
+          </div>
+        </div>
+
+        {botLocalOk === false && (
+          <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            No pude conectar con el bot en esta PC (
+            <span className="font-mono">127.0.0.1:3901</span>). Verificá que el bot esté
+            corriendo y que esta página esté abierta en la misma PC.
+          </p>
+        )}
+
+        {conversaciones.length === 0 ? (
+          <p className="mt-3 text-[11px] text-slate-400">
+            Todavía no hay conversaciones registradas. Cuando un cliente escriba (o el
+            bot responda), aparecen acá para que puedas intervenir.
+          </p>
+        ) : (
+          <div className="mt-3 grid gap-3 md:grid-cols-[240px_1fr]">
+            <div className="max-h-72 overflow-auto rounded-xl border border-white/10 bg-slate-950/40">
+              {conversaciones.map((c) => {
+                const esperando = Boolean(
+                  c.controlHasta && c.controlHasta > Date.now(),
+                );
+                return (
+                  <button
+                    key={c.jid}
+                    onClick={() => setChatActivo(c.jid)}
+                    className={`w-full border-b border-white/5 px-3 py-2 text-left ${
+                      chatActivo === c.jid ? 'bg-emerald-500/10' : 'hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[11px] font-semibold text-slate-200">
+                        {nombreDeChat(c)}
+                      </span>
+                      {esperando && (
+                        <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                          vos
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {c.ultimoTexto || '—'}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[9px] text-slate-500">
+                      {c.ultimaVez
+                        ? new Date(c.ultimaVez).toLocaleString('es-EC', { hour12: false })
+                        : ''}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {chatVisible && (
+              <div className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-slate-950/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+                  <div>
+                    <div className="text-[11px] font-semibold text-white">
+                      {nombreDeChat(chatVisible)}
+                    </div>
+                    <div className="font-mono text-[9px] text-slate-500">
+                      {chatVisible.jid}
+                    </div>
+                  </div>
+                  {controlActivo ? (
+                    <button
+                      onClick={() => void controlarChat(0)}
+                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      Devolver al bot
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void controlarChat(minutosControl)}
+                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/25"
+                    >
+                      Tomar control ({minutosControl} min)
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-64 flex-1 space-y-1.5 overflow-auto px-3 py-2">
+                  {chatVisible.mensajes.map((m, i) => (
+                    <div
+                      key={`${m.ts}-${i}`}
+                      className={`flex ${m.de === 'cliente' ? 'justify-start' : 'justify-end'}`}
+                    >
+                      <div
+                        className={`max-w-[85%] rounded-xl px-2.5 py-1.5 text-[11px] ${
+                          m.de === 'cliente'
+                            ? 'bg-slate-800 text-slate-200'
+                            : m.de === 'vos'
+                              ? 'bg-amber-500/20 text-amber-100'
+                              : 'bg-emerald-500/15 text-emerald-100'
+                        }`}
+                      >
+                        <div className="whitespace-pre-wrap">{m.texto}</div>
+                        <div className="mt-0.5 text-right font-mono text-[8px] opacity-60">
+                          {new Date(m.ts).toLocaleTimeString('es-EC', { hour12: false })}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="border-t border-white/10 p-2">
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      value={respuestaManual}
+                      onChange={(e) => setRespuestaManual(e.target.value)}
+                      rows={2}
+                      placeholder="Escribí la respuesta… (sale por el WhatsApp del estudio)"
+                      className="min-h-[44px] flex-1 resize-none rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-[11px] text-white placeholder:text-slate-500 focus:border-emerald-400/40 focus:outline-none"
+                    />
+                    <button
+                      onClick={() => void enviarRespuestaManual()}
+                      disabled={enviandoManual || !respuestaManual.trim()}
+                      className="rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                    >
+                      {enviandoManual ? 'Enviando…' : 'Enviar'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Interruptores de control Extensión <-> Bot */}
       <div className="grid gap-4 md:grid-cols-2">

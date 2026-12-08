@@ -8,3 +8,4 @@ bot.log.*
 auth_info.*
 *.log
 *.log.*
+conversaciones.json
