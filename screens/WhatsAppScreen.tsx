@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -33,12 +33,15 @@ interface WhatsAppScreenProps {
 interface WhatsAppBotConfig {
   autoEnviarDesdeExtension: boolean;
   pausaEnvios: boolean;
+  /** Interruptor general de respuestas del bot en los chats. */
+  respuestasAutomaticas: boolean;
   actualizadoEn: string;
 }
 
 const CONFIG_DOC_ID = 'whatsapp_bot_config';
 const PLANTILLA_DOC_ID = 'whatsapp_plantilla_declaracion';
 const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
+const CONTACTOS_DOC_ID = 'whatsapp_contactos';
 
 /** Mensaje por defecto: corto, el que le gusta a Santiago. */
 const PLANTILLA_DEFAULT =
@@ -84,6 +87,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [config, setConfig] = useState<WhatsAppBotConfig>({
     autoEnviarDesdeExtension: false,
     pausaEnvios: false,
+    respuestasAutomaticas: true,
     actualizadoEn: '',
   });
   const [savingConfig, setSavingConfig] = useState(false);
@@ -96,6 +100,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [plantillaCuerpo, setPlantillaCuerpo] = useState(PLANTILLA_DEFAULT);
   const [datosPago, setDatosPago] = useState(DATOS_PAGO_DEFAULT);
   const [guardandoPlantilla, setGuardandoPlantilla] = useState(false);
+  const [contactos, setContactos] = useState<
+    Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string }>
+  >({});
 
   // ── Bandeja de conversaciones (tomar control del bot) ──
   const [conversaciones, setConversaciones] = useState<Conversacion[]>([]);
@@ -174,8 +181,42 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     }
   };
 
-  const controlarChat = async (minutos: number) => {
-    if (!chatVisible) return;
+  /**
+   * Clasificación permanente del contacto: 'auto' (bot siempre), 'manual'
+   * (solo contestás vos) o vacío (usa el interruptor general). Se guarda en
+   * files/whatsapp_contactos y el bot la lee al contestar.
+   */
+  const guardarClasificacionContacto = async (
+    jid: string,
+    modo: '' | 'auto' | 'manual',
+    etiqueta?: string,
+  ) => {
+    const prev = contactos[jid] || {};
+    const nuevo: { modo?: 'auto' | 'manual'; etiqueta?: string } = { ...prev };
+    if (modo) nuevo.modo = modo;
+    else delete nuevo.modo;
+    if (etiqueta !== undefined) {
+      const limpia = etiqueta.trim();
+      if (limpia) nuevo.etiqueta = limpia;
+      else delete nuevo.etiqueta;
+    }
+    const siguientes = { ...contactos };
+    if (!nuevo.modo && !nuevo.etiqueta) delete siguientes[jid];
+    else siguientes[jid] = nuevo;
+    setContactos(siguientes);
+    try {
+      await supabase.from('files').upsert({
+        id: CONTACTOS_DOC_ID,
+        content: JSON.stringify(siguientes),
+        updated_at: new Date().toISOString(),
+      });
+    } catch {
+      setFeedback('No se pudo guardar la clasificación del contacto.');
+      setTimeout(() => setFeedback(null), 3000);
+    }
+  };
+
+  const controlarChat = async (minutos: number) => {    if (!chatVisible) return;
     try {
       await fetch(`${baseBotOk}/chats/control`, {
         method: 'POST',
@@ -238,6 +279,25 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       setPlantillaCuerpo(leerDoc(plantillaDoc?.content) || PLANTILLA_DEFAULT);
       setDatosPago(leerDoc(datosPagoDoc?.content) || DATOS_PAGO_DEFAULT);
 
+      const { data: contactosDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', CONTACTOS_DOC_ID)
+        .maybeSingle();
+      if (contactosDoc?.content) {
+        try {
+          const parsed =
+            typeof contactosDoc.content === 'string'
+              ? JSON.parse(contactosDoc.content)
+              : contactosDoc.content;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            setContactos(parsed as Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string }>);
+          }
+        } catch {
+          // Sin clasificación guardada
+        }
+      }
+
       if (cfgRes.data?.content) {
         try {
           const parsed =
@@ -247,6 +307,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           setConfig({
             autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
             pausaEnvios: Boolean(parsed?.pausaEnvios),
+            respuestasAutomaticas: parsed?.respuestasAutomaticas !== false,
             actualizadoEn: String(parsed?.actualizadoEn || ''),
           });
         } catch {
@@ -706,8 +767,15 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[11px] font-semibold text-slate-200">
-                        {nombreDeChat(c)}
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="truncate text-[11px] font-semibold text-slate-200">
+                          {nombreDeChat(c)}
+                        </span>
+                        {contactos[c.jid]?.etiqueta && (
+                          <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-1 py-0.5 text-[8px] font-bold uppercase text-slate-400">
+                            {contactos[c.jid].etiqueta}
+                          </span>
+                        )}
                       </span>
                       {esperando && (
                         <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
@@ -737,6 +805,36 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                     </div>
                     <div className="font-mono text-[9px] text-slate-500">
                       {chatVisible.jid}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={contactos[chatVisible.jid]?.modo || ''}
+                        onChange={(e) =>
+                          void guardarClasificacionContacto(
+                            chatVisible.jid,
+                            e.target.value as '' | 'auto' | 'manual',
+                          )
+                        }
+                        className="rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-200"
+                        title="Clasificación permanente de este contacto"
+                      >
+                        <option value="">Automático (interruptor general)</option>
+                        <option value="auto">Bot siempre responde</option>
+                        <option value="manual">Solo yo (el bot no responde)</option>
+                      </select>
+                      <input
+                        key={`tag-${chatVisible.jid}-${contactos[chatVisible.jid]?.etiqueta || ''}`}
+                        defaultValue={contactos[chatVisible.jid]?.etiqueta || ''}
+                        placeholder="etiqueta: familia, amigo…"
+                        onBlur={(e) =>
+                          void guardarClasificacionContacto(
+                            chatVisible.jid,
+                            contactos[chatVisible.jid]?.modo || '',
+                            e.target.value,
+                          )
+                        }
+                        className="w-36 rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-200 placeholder:text-slate-500 focus:border-emerald-400/40 focus:outline-none"
+                      />
                     </div>
                   </div>
                   {controlActivo ? (
@@ -803,7 +901,35 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       </div>
 
       {/* Interruptores de control Extensión <-> Bot */}
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-3">
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <MessageCircle className="h-4 w-4 text-sky-300" />
+              Respuestas automáticas (chats)
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {config.respuestasAutomaticas
+                ? 'ENCENDIDO: el bot contesta solo (salvo los contactos marcados «solo yo»).'
+                : 'APAGADO: el bot no contesta nada; los mensajes quedan en la bandeja para que respondas vos.'}
+            </p>
+          </div>
+          <button
+            onClick={() =>
+              void guardarConfig({
+                respuestasAutomaticas: !config.respuestasAutomaticas,
+              })
+            }
+            disabled={savingConfig}
+            className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition ${
+              config.respuestasAutomaticas
+                ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                : 'border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            {config.respuestasAutomaticas ? 'BOT ON' : 'BOT OFF'}
+          </button>
+        </div>
         <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold text-white">

@@ -252,10 +252,24 @@ type ClienteLite = {
   planFacturacion?: PlanLite | null;
 };
 
-async function leerConfigBot(): Promise<{
+type ConfigBot = {
   autoEnviarDesdeExtension: boolean;
   pausaEnvios: boolean;
-}> {
+  /** Interruptor general de respuestas del bot en los chats. */
+  respuestasAutomaticas: boolean;
+};
+
+let cacheConfigBot: { valor: ConfigBot; ts: number } | null = null;
+
+async function leerConfigBot(force = false): Promise<ConfigBot> {
+  if (!force && cacheConfigBot && Date.now() - cacheConfigBot.ts < 15_000) {
+    return cacheConfigBot.valor;
+  }
+  let valor: ConfigBot = {
+    autoEnviarDesdeExtension: false,
+    pausaEnvios: false,
+    respuestasAutomaticas: true,
+  };
   try {
     const { data } = await supabase
       .from('files')
@@ -265,22 +279,26 @@ async function leerConfigBot(): Promise<{
     if (data?.content) {
       const parsed =
         typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
-      return {
+      valor = {
         autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
         pausaEnvios: Boolean(parsed?.pausaEnvios),
+        // Si la clave no existe (config vieja), se asume encendido.
+        respuestasAutomaticas: parsed?.respuestasAutomaticas !== false,
       };
     }
   } catch {
     // Default seguro
   }
-  return { autoEnviarDesdeExtension: false, pausaEnvios: false };
+  cacheConfigBot = { valor, ts: Date.now() };
+  return valor;
 }
 
 async function guardarConfigBot(parcial: {
   autoEnviarDesdeExtension?: boolean;
   pausaEnvios?: boolean;
+  respuestasAutomaticas?: boolean;
 }): Promise<void> {
-  const actual = await leerConfigBot();
+  const actual = await leerConfigBot(true);
   const next = {
     ...actual,
     ...parcial,
@@ -291,6 +309,61 @@ async function guardarConfigBot(parcial: {
     content: JSON.stringify(next),
     updated_at: new Date().toISOString(),
   });
+  cacheConfigBot = { valor: next as ConfigBot, ts: Date.now() };
+}
+
+// ── Clasificación de contactos: a quién le responde el bot ─────────────────
+// Se guarda en files/whatsapp_contactos y se edita desde la bandeja de la web.
+// `modo`: 'auto' (responde siempre) · 'manual' (solo contesta Santiago).
+type ModoContacto = { modo?: 'auto' | 'manual'; etiqueta?: string };
+let cacheModosContacto: { valor: Record<string, ModoContacto>; ts: number } | null = null;
+
+async function leerModosContacto(force = false): Promise<Record<string, ModoContacto>> {
+  if (!force && cacheModosContacto && Date.now() - cacheModosContacto.ts < 30_000) {
+    return cacheModosContacto.valor;
+  }
+  let valor: Record<string, ModoContacto> = {};
+  try {
+    const { data } = await supabase
+      .from('files')
+      .select('content')
+      .eq('id', 'whatsapp_contactos')
+      .maybeSingle();
+    if (data?.content) {
+      const parsed =
+        typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        valor = parsed as Record<string, ModoContacto>;
+      }
+    }
+  } catch {
+    // Sin clasificación: todos usan el interruptor general.
+  }
+  cacheModosContacto = { valor, ts: Date.now() };
+  return valor;
+}
+
+/** ¿El bot debe contestar solo en este chat? (global + clasificación). */
+async function respuestasHabilitadasEnChat(
+  jid: string,
+  telefono: string
+): Promise<{ habilitado: boolean; motivo: string }> {
+  const [cfg, modos] = await Promise.all([leerConfigBot(), leerModosContacto()]);
+  const clave9 = telefono ? ultimos9(telefono) : '';
+  const candidatos = [jid, telefono, clave9].filter(Boolean);
+  let modo: ModoContacto | undefined;
+  for (const c of candidatos) {
+    if (modos[c]?.modo) {
+      modo = modos[c];
+      break;
+    }
+  }
+  if (modo?.modo === 'auto') return { habilitado: true, motivo: 'contacto: auto' };
+  if (modo?.modo === 'manual') return { habilitado: false, motivo: 'contacto: solo yo' };
+  return {
+    habilitado: cfg.respuestasAutomaticas !== false,
+    motivo: cfg.respuestasAutomaticas !== false ? 'global: on' : 'global: off',
+  };
 }
 
 /**
@@ -2213,6 +2286,20 @@ async function iniciarWhatsApp(): Promise<void> {
           (miLid && jidBase === miLid);
 
         if (esMiPropioChat) {
+          // Interruptor rápido de respuestas desde el propio chat:
+          //   !respuestas off  → el bot deja de contestar en todos los chats
+          //   !respuestas on   → vuelve a contestar
+          const comandoRespuestas = texto.match(/^!respuestas?\s+(on|off|s[ií]|no)$/i);
+          if (comandoRespuestas) {
+            const encender = !/^(off|no)$/i.test(comandoRespuestas[1]);
+            await guardarConfigBot({ respuestasAutomaticas: encender });
+            await enviarSeguro(sock, jid, {
+              text: encender
+                ? '✅ Respuestas automáticas ENCENDIDAS. El bot vuelve a contestar (salvo los contactos marcados «solo yo»).'
+                : '🛑 Respuestas automáticas APAGADAS. Los mensajes quedan en la bandeja para que contestes vos.',
+            });
+            continue;
+          }
           if (await manejarMenuAdmin(sock, jid, texto)) continue;
           if (/^!cola$/i.test(texto)) {
             const { count } = await supabase
@@ -2344,6 +2431,18 @@ async function iniciarWhatsApp(): Promise<void> {
         // la bandeja de conversaciones para contestar a mano si hace falta.
         console.log(`🎧 [MSG] ${jid} mandó un audio: no se responde (queda en la bandeja).`);
         agregarAMemoria(jid, 'user', '[Audio]');
+        continue;
+      }
+
+      // ── ¿Este chat tiene respuestas automáticas? ─────────────────────────
+      // Interruptor general (web o `!respuestas off`) + clasificación del
+      // contacto (familia/amigos = «solo yo»). Si está apagado, el mensaje
+      // queda en la bandeja y NO se contesta nada.
+      const permisoRespuestas = await respuestasHabilitadasEnChat(jid, telefono);
+      if (!permisoRespuestas.habilitado) {
+        console.log(
+          `🔇 [RESPUESTAS] ${jid}: no se contesta (${permisoRespuestas.motivo}). Queda en la bandeja.`
+        );
         continue;
       }
 
