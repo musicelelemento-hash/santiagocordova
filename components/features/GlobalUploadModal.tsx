@@ -476,7 +476,7 @@ export const GlobalUploadModal: React.FC<GlobalUploadModalProps> = ({ isOpen, on
         if (!phone.startsWith('593') && phone.length === 9) phone = '593' + phone;
 
         const greeting = new Date().getHours() < 12 ? 'Buen día' : 'Buenas tardes';
-        const msg = `${greeting} Estimado/a ${res.clientName}, le confirmamos que su declaración de ${res.formType || 'Impuestos'} correspondiente al período ${res.period || ''} ha sido registrada y respaldada exitosamente en el sistema. Saludos, SC TRIBUTARIO.`;
+        const msg = `${greeting} Estimado/a ${res.clientName}, le confirmamos que su declaración de ${res.formType || 'Impuestos'} correspondiente al período ${res.period || ''} ha sido registrada y respaldada exitosamente en el sistema. Saludos cordiales, SC Tributario.`;
 
         return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
     };

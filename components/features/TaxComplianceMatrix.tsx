@@ -832,16 +832,16 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
         if (currentCount === 0 || !decl?.isNotifiedWhatsApp) {
             // ETAPA 1: Notificación Inicial (Envío de Comprobante)
             const extraNote = isCourtesy ? ' (Modalidad Cortesía)' : isAdvance ? ' (Cubierto con su Pago Adelantado)' : '';
-            messageText = `${greeting} Estimado/a ${clientName}, le confirmo que su declaración de ${obType} correspondiente al período ${displayPeriod} ha sido realizada y procesada exitosamente en el SRI${extraNote}. Le adjunto el comprobante oficial. Saludos cordiales, SC TRIBUTARIO.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le confirmo que su declaración de ${obType} correspondiente al período ${displayPeriod} ha sido realizada y procesada exitosamente en el SRI${extraNote}. Le adjunto el comprobante oficial. Saludos cordiales, SC Tributario.`;
         } else if (isCourtesy || isAdvance || isPaid) {
             // Reenvío de Comprobante (Sin mensajes de cobro indebidos)
-            messageText = `${greeting} Estimado/a ${clientName}, le comparto nuevamente el comprobante oficial de su declaración de ${obType} correspondiente al período ${displayPeriod}. Saludos cordiales, SC TRIBUTARIO.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le comparto nuevamente el comprobante oficial de su declaración de ${obType} correspondiente al período ${displayPeriod}. Saludos cordiales, SC Tributario.`;
         } else if (currentCount === 1) {
             // ETAPA 2: Primer Recordatorio de Pago / Cobro
-            messageText = `${greeting} Estimado/a ${clientName}, le recordamos amablemente que mantenemos pendiente el pago de honorarios por su declaración de ${obType} (${displayPeriod}) por un valor de $${fee}. Quedamos atentos a su comprobante de transferencia. Saludos, SC TRIBUTARIO.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le recordamos amablemente que mantenemos pendiente el pago de honorarios por su declaración de ${obType} (${displayPeriod}) por un valor de $${fee}. Quedamos atentos a su comprobante de transferencia. Saludos cordiales, SC Tributario.`;
         } else {
             // ETAPA 3+: Seguimiento Insistente de Pago
-            messageText = `${greeting} Estimado/a ${clientName}, nos comunicamos para darle seguimiento al saldo pendiente de $${fee} por su declaración de ${obType} (${displayPeriod}). Le agradecemos enormemente su colaboración enviándonos el comprobante de transferencia a la brevedad posible. Saludos, SC TRIBUTARIO.`;
+            messageText = `${greeting} Estimado/a ${clientName}, nos comunicamos para darle seguimiento al saldo pendiente de $${fee} por su declaración de ${obType} (${displayPeriod}). Le agradecemos enormemente su colaboración enviándonos el comprobante de transferencia a la brevedad posible. Saludos cordiales, SC Tributario.`;
         }
         
         let cleanPhone = phone.replace(/\D/g, '');

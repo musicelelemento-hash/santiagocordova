@@ -363,7 +363,7 @@ const defaultReminderConfig: ReminderConfig = {
   daysBefore: 3,
   onDueDate: true,
   overdueInterval: 7,
-  template: `Estimado/a {clientName}, le recordamos amablemente que su declaración de {period} por un valor de {amount} vence el {dueDate}. Saludos, SC TRIBUTARIO`,
+  template: `Estimado/a {clientName}, le recordamos amablemente que su declaración de {period} por un valor de {amount} vence el {dueDate}. Saludos cordiales, SC Tributario`,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({

@@ -909,7 +909,7 @@ RUC: ${client.ruc}
                         `💼 *Modalidad:* ${record.billingMode === 'monthly_combo_10' ? 'Combo Mensual (Declaración + Facturas)' : record.billingMode === 'pack_5' ? 'Paquete 5 Facturas' : 'Tarifa por Factura'}\n` +
                         `💰 *Total Honorarios:* $${total.toFixed(2)} USD\n\n` +
                         `🔗 Puede consultar el detalle en su Portal de Cliente:\n${portalUrl}\n\n` +
-                        `Agradecemos coordinar la cancelación a nuestras cuentas registradas. Saludos cordiales, *Ing. Santiago Córdova*.`;
+                        `Agradecemos coordinar la cancelación a nuestras cuentas registradas. Saludos cordiales, *SC Tributario*.`;
 
         const pObj = client.phones?.[0];
         const phone = typeof pObj === 'object' ? (pObj as any).number || '' : (pObj || '');

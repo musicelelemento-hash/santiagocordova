@@ -1014,6 +1014,10 @@ async function procesarColaWhatsApp(): Promise<void> {
       try {
         const pdfUrl =
           typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined;
+        const cuerpoBase = String(n.cuerpo || '').trim();
+        // Todo lo que sale por la cola cierra con la firma del estudio, aunque
+        // la fila se haya creado antes de este cambio.
+        const cuerpoFinal = cuerpoBase ? conFirma(cuerpoBase) : '';
         const pdf =
           n.tipo === 'declaracion' || pdfUrl
             ? await descargarPdfDeclaracion(n.ruc, n.periodo || null, pdfUrl)
@@ -1027,7 +1031,7 @@ async function procesarColaWhatsApp(): Promise<void> {
               document: pdf.buffer,
               mimetype: 'application/pdf',
               fileName: pdf.filename,
-              caption: String(n.cuerpo || '').trim() || undefined,
+              caption: cuerpoFinal || undefined,
             },
             n.id
           );
@@ -1036,9 +1040,7 @@ async function procesarColaWhatsApp(): Promise<void> {
             sockActual,
             jid,
             {
-              text:
-                String(n.cuerpo || '').trim() ||
-                'Notificación de SC TRIBUTARIO.',
+              text: cuerpoFinal || 'Notificación de SC TRIBUTARIO.',
             },
             n.id
           );
@@ -1187,6 +1189,17 @@ function etiquetaTipoDeclaracion(tipo?: string | null): string {
   return 'declaración';
 }
 
+/** Firma estándar de todo mensaje que va al cliente. */
+const FIRMA_WHATSAPP = 'Saludos cordiales, SC Tributario';
+
+/** Agrega la firma si el texto todavía no la tiene. */
+function conFirma(texto: string): string {
+  const t = String(texto || '').trim();
+  if (!t) return t;
+  if (/saludos cordiales[^\n]*SC Tributario/i.test(t)) return t;
+  return `${t}\n\n${FIRMA_WHATSAPP}`;
+}
+
 function plantillaDeclaracionPresentada(
   nombre: string,
   periodo: string,
@@ -1220,8 +1233,7 @@ function plantillaDeclaracionPresentada(
     '',
     'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
     '',
-    'Saludos cordiales,',
-    'SC TRIBUTARIO'
+    FIRMA_WHATSAPP
   );
   return lineas.join('\n');
 }
@@ -1880,8 +1892,9 @@ async function iniciarWhatsApp(): Promise<void> {
       ultimoReplyPorChat.set(jid, ahora);
 
       if (esAudio && !texto) {
-        const respAudio =
-          'Recibí tu audio 🎧. Por ahora sólo puedo leer texto: cuéntame por escrito qué necesitas y te ayudo en seguida.';
+        const respAudio = conFirma(
+          'Recibí tu audio 🎧. Por ahora sólo puedo leer texto: cuéntame por escrito qué necesitas y te ayudo en seguida.'
+        );
         await enviarSeguro(sock, jid, { text: respAudio });
         agregarAMemoria(jid, 'user', '[Audio]');
         agregarAMemoria(jid, 'model', respAudio);
@@ -1966,9 +1979,10 @@ async function iniciarWhatsApp(): Promise<void> {
           ? `[Imagen recibida] ${texto || 'Posible comprobante de pago'}`
           : texto;
         await registrarAvisoDePago(cliente, telefono || jidBase, detalleFinal).catch(() => {});
-        const respPago =
+        const respPago = conFirma(
           `¡Gracias${cliente?.name ? ` ${cliente.name}` : ''}! Recibimos tu comprobante/aviso de pago. ` +
-          `Lo verificaremos en el sistema y te confirmamos en breve.`;
+            `Lo verificaremos en el sistema y te confirmamos en breve.`
+        );
         await enviarSeguro(sock, jid, { text: respPago });
         agregarAMemoria(jid, 'user', texto || '[Imagen de pago]');
         agregarAMemoria(jid, 'model', respPago);
@@ -1993,15 +2007,16 @@ async function iniciarWhatsApp(): Promise<void> {
             'Te ayudo con declaraciones de IVA y renta, facturación electrónica, firmas y avisos de pago. ' +
             '¿En qué te puedo ayudar? Si ya eres cliente, dime tu nombre o RUC.';
         }
-        await enviarSeguro(sock, jid, { text: respuesta });
+        const respuestaFinal = conFirma(respuesta);
+        await enviarSeguro(sock, jid, { text: respuestaFinal });
         agregarAMemoria(jid, 'user', texto || `[${tipoMensaje}]`);
-        agregarAMemoria(jid, 'model', respuesta);
+        agregarAMemoria(jid, 'model', respuestaFinal);
         console.log(`💬 [MSG] ${jid} no es cliente: se respondió saludo/consulta.`);
         continue;
       }
 
       try {
-        const respuesta = await responderConIA(jid, texto, cliente, nombreWA);
+        const respuesta = conFirma(await responderConIA(jid, texto, cliente, nombreWA));
         console.log(`🤖 [MSG] respondiendo a ${jid}: "${respuesta.slice(0, 60)}"`);
         await enviarSeguro(sock, jid, { text: respuesta });
         agregarAMemoria(jid, 'user', texto);

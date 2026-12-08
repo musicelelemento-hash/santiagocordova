@@ -326,7 +326,7 @@ export const PurchasesTab: React.FC<PurchasesTabProps> = ({
             (s.base5 > 0 ? `🔵 Compras Tarifa 5% (Casillero 540): $${s.base5.toFixed(2)}\n` : '') +
             `💰 Total Facturado en Compras: $${s.totalGasto.toFixed(2)}\n\n` +
             `Sus compras han sido debidamente segregadas conforme la normativa del SRI (Art. 66 LRTI).\n\n` +
-            `Saludos cordiales,\nSantiago Córdova - Asesoría Tributaria`
+            `Saludos cordiales,\nSC Tributario`
         );
 
         window.open(`https://wa.me/${phone.replace(/\D/g, '')}?text=${msg}`, '_blank');

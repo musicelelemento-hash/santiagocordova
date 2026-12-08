@@ -554,7 +554,7 @@ export const TasksScreen: React.FC<TasksScreenProps> = ({ navigate, taskFilter, 
                                                         e.stopPropagation(); 
                                                         const rawPhone = client.phones![0].replace(/\D/g, '');
                                                         const fullPhone = rawPhone.startsWith('593') ? rawPhone : ('593' + rawPhone.replace(/^0/, ''));
-                                                        const msg = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe notificamos sobre su trámite en curso: *${task.title}*.\n📅 *Fecha de entrega programada:* ${safeFormat(task.dueDate, 'dd/MM/yyyy')}\n\nCualquier consulta o documento adicional quedamos a su entera disposición. ¡Saludos cordiales!`;
+                                                        const msg = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe notificamos sobre su trámite en curso: *${task.title}*.\n📅 *Fecha de entrega programada:* ${safeFormat(task.dueDate, 'dd/MM/yyyy')}\n\nCualquier consulta o documento adicional quedamos a su entera disposición. Saludos cordiales, SC Tributario.`;
                                                         window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank'); 
                                                     }} 
                                                     className="flex items-center gap-1.5 text-[10px] font-bold text-tertiary uppercase tracking-wider px-3 py-1 rounded-xl bg-tertiary/10 hover:bg-tertiary/20 border border-tertiary/20 transition-all cursor-pointer"

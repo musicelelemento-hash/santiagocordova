@@ -98,28 +98,28 @@ export function plantilla(
                     : '';
             return {
                 asunto: `Declaración de IVA de ${mes} presentada`,
-                cuerpo: `Estimado/a ${nombre}:\n\nLe informamos que su declaración de IVA correspondiente a ${mes} fue presentada correctamente ante el SRI.\n\nAdjuntamos una copia del comprobante en PDF para su archivo.${cobro}\nSi necesita una copia física o tiene alguna consulta, puede responder a este correo.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nLe informamos que su declaración de IVA correspondiente a ${mes} fue presentada correctamente ante el SRI.\n\nAdjuntamos una copia del comprobante en PDF para su archivo.${cobro}\nSi necesita una copia física o tiene alguna consulta, puede responder a este correo.\n\nSaludos cordiales,\nSC Tributario`,
             };
         }
         case 'recordatorio':
             return {
                 asunto: `Recordatorio: declaración de ${mes}`,
-                cuerpo: `Estimado/a ${nombre}:\n\nLe recordamos que la declaración de IVA de ${mes} está pendiente de presentación.\n\nSi ya nos envió la información, por favor confírmelo respondiendo a este mensaje.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nLe recordamos que la declaración de IVA de ${mes} está pendiente de presentación.\n\nSi ya nos envió la información, por favor confírmelo respondiendo a este mensaje.\n\nSaludos cordiales,\nSC Tributario`,
             };
         case 'pago':
             return {
                 asunto: `Valor a pagar de la declaración de ${mes}`,
-                cuerpo: `Estimado/a ${nombre}:\n\nSu declaración de IVA de ${mes} quedó presentada con un valor a pagar.\n\nPor favor, revise el comprobante y confírmenos para coordinar el pago antes del vencimiento.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nSu declaración de IVA de ${mes} quedó presentada con un valor a pagar.\n\nPor favor, revise el comprobante y confírmenos para coordinar el pago antes del vencimiento.\n\nSaludos cordiales,\nSC Tributario`,
             };
         case 'cobro':
             return {
                 asunto: `Cobro de servicios contables · ${mes}`,
-                cuerpo: `Estimado/a ${nombre}:\n\nAdjuntamos el detalle de los servicios contables de ${mes}.\n\nQuedamos atentos a cualquier consulta.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nAdjuntamos el detalle de los servicios contables de ${mes}.\n\nQuedamos atentos a cualquier consulta.\n\nSaludos cordiales,\nSC Tributario`,
             };
         case 'bienvenida':
             return {
                 asunto: 'Bienvenido/a a SC TRIBUTARIO',
-                cuerpo: `Estimado/a ${nombre}:\n\nLe damos la bienvenida. En breve le compartiremos el calendario de obligaciones y la lista de documentos que necesitamos cada mes.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nLe damos la bienvenida. En breve le compartiremos el calendario de obligaciones y la lista de documentos que necesitamos cada mes.\n\nSaludos cordiales,\nSC Tributario`,
             };
         default:
             return { asunto: '', cuerpo: '' };

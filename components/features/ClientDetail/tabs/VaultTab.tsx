@@ -321,7 +321,7 @@ export const VaultTab: React.FC<VaultTabProps> = ({
     const handleSendInvoicingWhatsApp = () => {
         const phone = client.phones?.[0] || '';
         const cleanPhone = phone.replace(/\D/g, '');
-        const text = encodeURIComponent(`Hola ${client.name}, le saludamos de SC TRIBUTARIO. Le informamos el detalle de emisión de facturación de este período: ${managedInvoicesCount} facturas y ${managedAnulationsCount} anulaciones emitidas por un valor de $${calculatedEmissionFee.toFixed(2)}. Saludos cordiales.`);
+        const text = encodeURIComponent(`Hola ${client.name}, le saludamos de SC TRIBUTARIO. Le informamos el detalle de emisión de facturación de este período: ${managedInvoicesCount} facturas y ${managedAnulationsCount} anulaciones emitidas por un valor de $${calculatedEmissionFee.toFixed(2)}. Saludos cordiales, SC Tributario.`);
         window.open(`https://wa.me/${cleanPhone.startsWith('593') ? cleanPhone : '593' + cleanPhone.replace(/^0/, '')}?text=${text}`, '_blank');
     };
 

@@ -144,7 +144,7 @@ export const ResendNoticeModal: React.FC<ResendNoticeModalProps> = ({
         } else {
             const count = additionalData?.monthlyRecord?.count || 0;
             const fee = (additionalData?.monthlyRecord?.totalFee || 0).toFixed(2);
-            text += `Presentamos el resumen de facturas llenadas en el período *${additionalData?.periodTitle || ''}*:\n📄 Total comprobantes: ${count}\n💰 Total a cancelar: $${fee} USD\n\nSaludos cordiales, *Ing. Santiago Córdova*.`;
+            text += `Presentamos el resumen de facturas llenadas en el período *${additionalData?.periodTitle || ''}*:\n📄 Total comprobantes: ${count}\n💰 Total a cancelar: $${fee} USD\n\nSaludos cordiales, *SC Tributario*.`;
         }
 
         const url = `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`;

@@ -106,7 +106,7 @@ export function armarMensaje(
         if (!pagado && honorario > 0) {
             m += `\n\nLos honorarios de este trámite son $${honorario.toFixed(2)}.`;
         }
-        return m + '\n\nSaludos, SC TRIBUTARIO.';
+        return m + '\n\nSaludos cordiales, SC Tributario.';
     }
 
     // Ya recibió el comprobante y todavía debe.
@@ -114,7 +114,7 @@ export function armarMensaje(
         let m = `${saludo} ${nombre}. Le recuerdo que quedan pendientes los honorarios ` +
                 `de su declaración de ${obType} (${cuando}), por $${honorario.toFixed(2)}.`;
         if (link) m += `\n\nSu comprobante sigue disponible acá:\n${link}`;
-        return m + '\n\nQuedo atento. Saludos, SC TRIBUTARIO.';
+        return m + '\n\nQuedo atento. Saludos cordiales, SC Tributario.';
     }
 
     // Ya se le insistió. Se nota, y se evita repetir la misma frase.
