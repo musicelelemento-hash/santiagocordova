@@ -3,6 +3,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
+import { PDFDocument } from 'pdf-lib';
 import {
   makeWASocket,
   DisconnectReason,
@@ -290,54 +291,136 @@ async function guardarConfigBot(parcial: {
   });
 }
 
-async function buscarClientePorTelefono(telefono: string): Promise<ClienteLite | null> {
+/**
+ * Un mismo teléfono puede estar asociado a VARIOS contribuyentes (matrimonios,
+ * familias, el contador de una compañía). Devuelve todos para no tratar a la
+ * esposa como si fuera el esposo.
+ */
+async function buscarClientesPorTelefono(telefono: string): Promise<ClienteLite[]> {
   const clave9 = ultimos9(telefono);
-  if (clave9.length < 9) return null;
+  if (clave9.length < 9) return [];
 
   const { data, error } = await supabase
     .from('clients')
     .select('id,ruc,name,phones,tax_profile,declaration_history')
-    .limit(500);
+    .limit(1000);
 
-  if (error || !Array.isArray(data)) return null;
-  let encontrado: ClienteLite | null = null;
+  if (error || !Array.isArray(data)) return [];
+  const encontrados: ClienteLite[] = [];
   for (const c of data as ClienteLite[]) {
     const lista = [
       ...(Array.isArray(c.phones) ? c.phones : []),
       ...(Array.isArray(c.tax_profile?.phones) ? c.tax_profile!.phones! : []),
     ];
-    if (lista.some((p) => ultimos9(p) === clave9)) {
-      encontrado = c;
-      break;
-    }
+    if (lista.some((p) => ultimos9(p) === clave9)) encontrados.push(c);
   }
-  if (!encontrado) return null;
+  if (!encontrados.length) return [];
 
-  const [{ data: tareas }, { data: planes }] = await Promise.all([
-    supabase
-      .from('tasks')
-      .select('id,title,description,status,due_date,cost,advance_payment')
-      .eq('client_id', encontrado.id)
-      .limit(20),
-    supabase
-      .from('billing_plans')
-      .select('program_name,expiration_date,document_status,document_count,price')
-      .eq('client_id', encontrado.id)
-      .limit(1),
-  ]);
+  for (const encontrado of encontrados) {
+    const [{ data: tareas }, { data: planes }] = await Promise.all([
+      supabase
+        .from('tasks')
+        .select('id,title,description,status,due_date,cost,advance_payment')
+        .eq('client_id', encontrado.id)
+        .limit(20),
+      supabase
+        .from('billing_plans')
+        .select('program_name,expiration_date,document_status,document_count,price')
+        .eq('client_id', encontrado.id)
+        .limit(1),
+    ]);
+    encontrado.tareasPendientes = Array.isArray(tareas)
+      ? (tareas as TareaLite[]).filter(
+          (t) => !/completad|pagad|cerrad|listo|done/i.test(String(t.status || ''))
+        )
+      : [];
+    encontrado.planFacturacion =
+      Array.isArray(planes) && planes.length > 0 ? (planes[0] as PlanLite) : null;
+  }
+  return encontrados;
+}
 
-  encontrado.tareasPendientes = Array.isArray(tareas)
-    ? (tareas as TareaLite[]).filter(
-        (t) => !/completad|pagad|cerrad|listo|done/i.test(String(t.status || ''))
-      )
-    : [];
-  encontrado.planFacturacion =
-    Array.isArray(planes) && planes.length > 0 ? (planes[0] as PlanLite) : null;
+async function buscarClientePorRuc(ruc: string): Promise<ClienteLite | null> {
+  const limpio = String(ruc || '').replace(/\D/g, '');
+  if (limpio.length !== 13) return null;
+  const { data } = await supabase
+    .from('clients')
+    .select('id,ruc,name,phones,tax_profile,declaration_history')
+    .eq('ruc', limpio)
+    .maybeSingle();
+  return (data as ClienteLite) || null;
+}
 
-  return encontrado;
+/** Vincula un teléfono nuevo a la ficha del cliente (para reconocerlo después). */
+async function agregarTelefonoACliente(clienteId: string, telefono: string): Promise<void> {
+  const numero = String(telefono || '').replace(/\D/g, '');
+  if (!numero || !clienteId) return;
+  try {
+    const { data } = await supabase
+      .from('clients')
+      .select('phones')
+      .eq('id', clienteId)
+      .maybeSingle();
+    const actuales = Array.isArray((data as any)?.phones)
+      ? ((data as any).phones as string[]).filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
+      : [];
+    if (actuales.some((p) => ultimos9(p) === ultimos9(numero))) return;
+    const local = numero.startsWith('593') && numero.length === 12 ? `0${numero.slice(3)}` : numero;
+    await supabase
+      .from('clients')
+      .update({ phones: [...actuales, local] })
+      .eq('id', clienteId);
+    console.log(`👤 [CLIENTE] Teléfono ${local} vinculado al cliente ${clienteId}.`);
+  } catch {
+    // No es crítico: la conversación sigue igual.
+  }
+}
+
+/** Minúsculas y sin acentos, para comparar nombres escritos a mano. */
+function normalizarSinAcentos(t: string): string {
+  return String(t || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+function primerNombre(nombre: string): string {
+  const partes = String(nombre || '').trim().split(/\s+/);
+  return partes[0] ? partes[0].charAt(0) + partes[0].slice(1).toLowerCase() : '';
 }
 
 type PdfListo = { buffer: Buffer; filename: string };
+
+/**
+ * Une varios comprobantes en un solo PDF (el caso de Guido Chávez: IVA, ICE y
+ * anexo ICE del mismo mes en un único archivo).
+ */
+async function unirPdfs(
+  pdfs: PdfListo[],
+  ruc: string,
+  periodo: string | null
+): Promise<PdfListo | null> {
+  try {
+    const salida = await PDFDocument.create();
+    for (const pdf of pdfs) {
+      const fuente = await PDFDocument.load(pdf.buffer, { ignoreEncryption: true });
+      const paginas = await salida.copyPages(fuente, fuente.getPageIndices());
+      for (const pagina of paginas) salida.addPage(pagina);
+    }
+    const bytes = await salida.save();
+    return {
+      buffer: Buffer.from(bytes),
+      filename: `Comprobantes_${ruc}_${periodo || 'declaracion'}.pdf`,
+    };
+  } catch (e: any) {
+    console.warn(
+      '⚠️ [PDF] No se pudieron unir los comprobantes:',
+      String(e?.message || e).slice(0, 140)
+    );
+    return null;
+  }
+}
 
 const MESES_ES = [
   'enero',
@@ -718,9 +801,12 @@ async function responderConIA(
   nombreWhatsApp: string
 ): Promise<string> {
   const saludo = cliente?.name || nombreWhatsApp || '';
-  const fallback =
-    `Hola${saludo ? ` ${saludo}` : ''}, gracias por escribir a SC TRIBUTARIO. ` +
-    `Nuestro horario es de lunes a viernes de 08:30 a 17:30. En breve revisaremos tu mensaje.`;
+  const fallback = cliente
+    ? `Hola ${primerNombre(cliente.name || '')} 👋, soy el asistente de SC TRIBUTARIO. ` +
+      `Nuestro horario es de lunes a viernes de 08:30 a 17:30. En breve revisamos tu mensaje.`
+    : `Hola 👋, soy el asistente de SC TRIBUTARIO. ` +
+      `Para identificarte, pasame tu nombre y tu número de RUC; así te ayudo con tus declaraciones. ` +
+      `Horario: lunes a viernes de 08:30 a 17:30.`;
 
   const systemPrompt = `Eres el asistente de WhatsApp de ${formatearCatalogoParaPrompt()}
 
@@ -729,9 +815,13 @@ REGLAS DE RESPUESTA:
 - Si preguntan precios, usa los precios referenciales del catálogo y pide su RUC o régimen para dar un valor exacto.
 - Si el cliente tiene tareas pendientes, saldos por pagar o vencimiento de plan de facturación en su ficha, infórmale con claridad solo lo suyo.
 - Nunca reveles contraseñas ni claves del SRI, ni inventes valores de impuestos o confirmes pagos por tu cuenta.
+${
+  cliente
+    ? `- ESTE CONTACTO YA ES CLIENTE DEL ESTUDIO: es ${cliente.name}. Saludalo por su nombre y NUNCA le pidas el RUC; usá su contexto con naturalidad.`
+    : '- ES UN CONTACTO NUEVO (no figura como cliente): preguntale su nombre y número de RUC antes de darle datos, precios exactos o saldos.'
+}
 
 ${resumirContextoCliente(cliente)}`;
-
   const historial = obtenerHistorial(jid);
 
   if (OPENROUTER_API_KEY) {
@@ -1012,29 +1102,64 @@ async function procesarColaWhatsApp(): Promise<void> {
 
       const jid = jidDesdeTelefono(destino);
       try {
+        const urlsMetadata = Array.isArray((n.metadata as any)?.pdfUrls)
+          ? ((n.metadata as any).pdfUrls as unknown[]).filter(
+              (u): u is string => typeof u === 'string' && u.trim().length > 0
+            )
+          : [];
         const pdfUrl =
           typeof n.metadata?.pdfUrl === 'string' ? n.metadata.pdfUrl : undefined;
         const cuerpoBase = String(n.cuerpo || '').trim();
         // Todo lo que sale por la cola cierra con la firma del estudio, aunque
         // la fila se haya creado antes de este cambio.
         const cuerpoFinal = cuerpoBase ? conFirma(cuerpoBase) : '';
-        const pdf =
-          n.tipo === 'declaracion' || pdfUrl
-            ? await descargarPdfDeclaracion(n.ruc, n.periodo || null, pdfUrl)
-            : null;
 
-        if (pdf) {
+        const pdfs: PdfListo[] = [];
+        for (const url of urlsMetadata) {
+          const buffer = await bajarPdfPorUrl(url);
+          if (buffer) {
+            pdfs.push({
+              buffer,
+              filename: `Comprobante_${n.ruc}_${n.periodo || 'declaracion'}_${pdfs.length + 1}.pdf`,
+            });
+          }
+        }
+        if (!pdfs.length && (n.tipo === 'declaracion' || pdfUrl)) {
+          const pdf = await descargarPdfDeclaracion(n.ruc, n.periodo || null, pdfUrl);
+          if (pdf) pdfs.push(pdf);
+        }
+        const pdfUnido =
+          pdfs.length > 1 ? await unirPdfs(pdfs, n.ruc, n.periodo || null) : null;
+        const pdfFinal = pdfUnido || pdfs[0] || null;
+
+        if (pdfFinal) {
           await enviarSeguro(
             sockActual,
             jid,
             {
-              document: pdf.buffer,
+              document: pdfFinal.buffer,
               mimetype: 'application/pdf',
-              fileName: pdf.filename,
+              fileName: pdfFinal.filename,
               caption: cuerpoFinal || undefined,
             },
             n.id
           );
+          // Si no se pudo unir, igual se mandan los demás comprobantes.
+          if (!pdfUnido && pdfs.length > 1) {
+            for (const extra of pdfs.slice(1)) {
+              await enviarSeguro(
+                sockActual,
+                jid,
+                {
+                  document: extra.buffer,
+                  mimetype: 'application/pdf',
+                  fileName: extra.filename,
+                },
+                n.id
+              );
+              await sleep(1500);
+            }
+          }
         } else {
           await enviarSeguro(
             sockActual,
@@ -1066,7 +1191,7 @@ async function procesarColaWhatsApp(): Promise<void> {
         }
 
         console.log(
-          `✅ Enviado a ${n.cliente_nombre || destino}${pdf ? ' (con PDF)' : ''}`
+          `✅ Enviado a ${n.cliente_nombre || destino}${pdfFinal ? ' (con PDF)' : ''}`
         );
       } catch (err: any) {
         await supabase
@@ -1180,11 +1305,21 @@ async function publicarEstadoCanales(): Promise<void> {
 }
 
 /** El saludo que pide Santiago: «ya se hizo tu declaración, acá va el PDF». */
+function nombreCortoObligacion(tipo: string): string {
+  const t = String(tipo || '').toUpperCase();
+  if (t === 'IVA' || t === '2011') return 'IVA';
+  if (t === 'RENTA' || t === '102') return 'Renta';
+  if (t === 'ICE') return 'ICE';
+  if (t.includes('ANEXO')) return 'anexo ICE';
+  return t;
+}
+
 function etiquetaTipoDeclaracion(tipo?: string | null): string {
   const t = String(tipo || 'IVA').trim().toUpperCase();
+  if (t.includes('ANEXO')) return 'anexo ICE';
   if (t === 'IVA' || t === '2011') return 'declaración de IVA';
   if (t === 'RENTA' || t === '102') return 'declaración de Renta';
-  if (t === 'ATS') return 'anexo ATS';
+  if (t === 'ICE') return 'declaración de ICE';
   if (/^[A-Z]{3,}$/.test(t)) return `declaración de ${t}`;
   return 'declaración';
 }
@@ -1203,16 +1338,26 @@ function conFirma(texto: string): string {
 function plantillaDeclaracionPresentada(
   nombre: string,
   periodo: string,
-  tipo?: string | null,
+  tipos?: string[] | string | null,
   honorarios?: number | null,
   cobrar = false
 ): string {
   const saludo = nombre ? `¡Hola ${nombre}!` : '¡Hola!';
-  const lineas = [
-    `${saludo} 👋`,
-    '',
-    `Tu ${etiquetaTipoDeclaracion(tipo)} de ${nombrePeriodoLegible(periodo)} ya fue presentada ante el SRI. Te adjunto el comprobante oficial en PDF para tu archivo.`,
-  ];
+  const lista = (Array.isArray(tipos) ? tipos : tipos ? [tipos] : ['IVA']).map((t) =>
+    String(t || 'IVA').toUpperCase()
+  );
+  const unicos = [...new Set(lista)];
+  const mes = nombrePeriodoLegible(periodo);
+  const cortas = unicos.map(nombreCortoObligacion);
+  const cuerpoDecl =
+    unicos.length > 1
+      ? `Ya presentamos ante el SRI tus obligaciones de ${cortas
+          .slice(0, -1)
+          .join(', ')} y ${cortas.slice(-1)[0]} del período ${mes}. Te adjunto los comprobantes oficiales en un solo PDF.`
+      : `Ya presentamos ante el SRI tu ${etiquetaTipoDeclaracion(
+          unicos[0]
+        )} de ${mes}. Te adjunto el comprobante oficial en PDF para tu archivo.`;
+  const lineas = [`${saludo} 👋`, '', cuerpoDecl];
   if (cobrar) {
     const monto =
       typeof honorarios === 'number' && honorarios > 0
@@ -1346,10 +1491,11 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     const clientesPorId = new Map<string, any>();
     for (const c of clientes as any[]) clientesPorId.set(String(c.id), c);
 
+    type Obligacion = { tipo: string; periodo: string; pdfUrl: string };
     type Candidato = {
       ruc: string;
       nombre: string;
-      periodo: string;
+      periodo: string; // período base, sin sufijos (2026-11)
       tipo: string;
       ts: number;
       pdfUrl: string;
@@ -1357,6 +1503,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
       email: string;
       honorarios: number | null;
       cobrar: boolean;
+      obligaciones: Obligacion[];
     };
     const porClave = new Map<string, Candidato>();
 
@@ -1374,21 +1521,36 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
       const pdfUrl = urlDeDeclaracion(decl);
       const tienePdf = Boolean(pdfUrl) || Boolean(pdfDesdeDataUri(contenidoDeDeclaracion(decl)));
       if (!tienePdf) return;
-      const clave = `${cliente.ruc}|${clavePeriodo(periodo)}`;
+      // Se agrupa por RUC + período base: así la declaración de IVA, la de ICE y
+      // el anexo ICE del mismo mes salen en UN solo aviso (Guido Chávez).
+      const base = clavePeriodo(periodo);
+      const clave = `${cliente.ruc}|${base}`;
       const previo = porClave.get(clave);
-      if (previo && previo.ts >= ts) return;
-      porClave.set(clave, {
+      const cand: Candidato = previo || {
         ruc: String(cliente.ruc || ''),
         nombre: String(cliente.name || ''),
-        periodo,
+        periodo: base,
         tipo,
         ts,
         pdfUrl,
         tel: telefonoNormalizadoDeCliente(cliente),
         email: emailDeCliente(cliente),
         honorarios: honorariosDeCliente(cliente),
-        cobrar: !Boolean((decl as any)?.is_paid),
-      });
+        cobrar: false,
+        obligaciones: [],
+      };
+      cand.periodo = base;
+      cand.ts = Math.max(cand.ts, ts);
+      cand.tel = cand.tel || telefonoNormalizadoDeCliente(cliente);
+      cand.email = cand.email || emailDeCliente(cliente);
+      if (cand.honorarios == null) cand.honorarios = honorariosDeCliente(cliente);
+      if (!Boolean((decl as any)?.is_paid)) cand.cobrar = true;
+      const yaEsta = cand.obligaciones.some(
+        (o) => o.tipo === tipo.toUpperCase() && clavePeriodo(o.periodo) === base
+      );
+      if (!yaEsta) cand.obligaciones.push({ tipo: tipo.toUpperCase(), periodo, pdfUrl });
+      if (!cand.pdfUrl) cand.pdfUrl = pdfUrl;
+      porClave.set(clave, cand);
     };
 
     // 1) `sri_declaraciones`: una fila por declaración, con su comprobante.
@@ -1419,7 +1581,8 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     // «Notificaciones → Por período».
     const masNuevoPorRuc = new Map<string, Candidato>();
     for (const cand of porClave.values()) {
-      if (String(cand.tipo || '').toUpperCase() !== 'IVA') continue;
+      const tieneIva = cand.obligaciones.some((o) => o.tipo === 'IVA');
+      if (!tieneIva) continue;
       const previo = masNuevoPorRuc.get(cand.ruc);
       if (!previo) {
         masNuevoPorRuc.set(cand.ruc, cand);
@@ -1448,13 +1611,25 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     for (const cand of elegidos) {
       try {
         const estado = manual ? 'programado' : 'pendiente';
+        const tipos = [...new Set(cand.obligaciones.map((o) => String(o.tipo || '').toUpperCase()))];
+        const pdfUrls = cand.obligaciones.map((o) => o.pdfUrl).filter(Boolean);
         const metadata = {
           pdfUrl: cand.pdfUrl || null,
+          pdfUrls,
+          obligaciones: cand.obligaciones.map((o) => ({
+            tipo: o.tipo,
+            periodo: o.periodo,
+            pdfUrl: o.pdfUrl,
+          })),
           source: 'bot_reconciliador',
           pendienteAprobacion: manual,
-          tipoDeclaracion: cand.tipo,
+          tipoDeclaracion: tipos.join(','),
+          honorarios: cand.honorarios,
         };
-        const etiqueta = etiquetaTipoDeclaracion(cand.tipo);
+        const etiqueta =
+          tipos.length > 1
+            ? `Obligaciones ${tipos.map(nombreCortoObligacion).join(' + ')}`
+            : etiquetaTipoDeclaracion(tipos[0]);
         if (cand.tel && !(await yaExisteAviso(cand.ruc, cand.periodo, 'whatsapp'))) {
           await supabase.from('notifications').insert({
             ruc: cand.ruc,
@@ -1466,7 +1641,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             cuerpo: plantillaDeclaracionPresentada(
               cand.nombre,
               cand.periodo,
-              cand.tipo,
+              tipos,
               cand.honorarios,
               cand.cobrar
             ),
@@ -1496,7 +1671,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             cuerpo: plantillaDeclaracionPresentada(
               cand.nombre,
               cand.periodo,
-              cand.tipo,
+              tipos,
               cand.honorarios,
               cand.cobrar
             ),
@@ -1881,13 +2056,57 @@ async function iniciarWhatsApp(): Promise<void> {
           (jid.endsWith('@lid') ? numeroPorLid.get(jidBase) || '' : jidBase)
       );
       if (telefonoAlt && jid.endsWith('@lid')) recordarLid(telefonoAlt, jid);
-      const cliente = telefono ? await buscarClientePorTelefono(telefono) : null;
+
+      // Un mismo número puede ser de varios contribuyentes (esposos, familia,
+      // contador de una compañía). Se resuelven todos.
+      let clientes = telefono ? await buscarClientesPorTelefono(telefono) : [];
+      let cliente: ClienteLite | null = clientes[0] || null;
+
+      // Si el mensaje trae un RUC de 13 dígitos, manda ese: sirve tanto para
+      // elegir entre varios como para reconocer a un cliente nuevo y vincular
+      // el teléfono a su ficha.
+      const rucEnTexto = (texto.match(/(?:^|\D)(\d{13})(?:\D|$)/) || [])[1] || '';
+      if (rucEnTexto) {
+        const porRucEncontrado =
+          clientes.find((c) => String(c.ruc) === rucEnTexto) ||
+          (await buscarClientePorRuc(rucEnTexto));
+        if (porRucEncontrado) {
+          if (!clientes.some((c) => String(c.ruc) === rucEnTexto)) {
+            clientes = [...clientes, porRucEncontrado];
+          }
+          cliente = porRucEncontrado;
+          if (telefono) void agregarTelefonoACliente(String(porRucEncontrado.id), telefono);
+        }
+      }
+
+      // Varios clientes en el mismo número y no dijo de cuál: se le pregunta,
+      // salvo que el mensaje ya nombre a uno.
+      const textoNormalizado = normalizarSinAcentos(texto);
+      if (!cliente && clientes.length > 1) {
+        cliente = clientes.find((c) =>
+          normalizarSinAcentos(String(c.name || '')).split(' ').some((w) => w.length > 3 && textoNormalizado.includes(w))
+        ) || null;
+      }
+      if (clientes.length > 1 && !cliente) {
+        const lista = clientes
+          .slice(0, 6)
+          .map((c) => `• ${c.name} (RUC ${c.ruc})`)
+          .join('\n');
+        await enviarSeguro(sock, jid, {
+          text: conFirma(
+            `Este número está asociado a varios contribuyentes:\n\n${lista}\n\n¿De cuál necesitás? Respondeme con el RUC o el nombre.`
+          ),
+        });
+        agregarAMemoria(jid, 'user', texto);
+        agregarAMemoria(jid, 'model', 'Se preguntó por el contribuyente.');
+        continue;
+      }
       const nombreWA = msg.pushName || '';
 
       console.log(
         `✅ [MSG] ${jid} entra al flujo (telefono=${telefono || '?'} cliente=${
           cliente ? cliente.ruc : 'no'
-        }).`
+        }${clientes.length > 1 ? ` · ${clientes.length} clientes en el número` : ''}).`
       );
       ultimoReplyPorChat.set(jid, ahora);
 
