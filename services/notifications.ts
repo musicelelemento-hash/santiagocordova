@@ -58,15 +58,49 @@ export const nombrePeriodo = (periodo: string): string => {
 };
 
 /** Plantillas listas para editar. Devuelven asunto y cuerpo. */
-export function plantilla(tipo: TipoNotificacion, client: Pick<Client, 'name'>, periodo: string): { asunto: string; cuerpo: string } {
+/** Honorarios mensuales del cliente (null = no definido en la ficha). */
+export function honorariosDeCliente(client: unknown): number | null {
+    const c = client as {
+        fee_structure?: { monthly?: number };
+        customServiceFee?: number;
+        custom_service_fee?: number;
+    } | null;
+    const crudo = c?.fee_structure?.monthly ?? c?.customServiceFee ?? c?.custom_service_fee ?? 0;
+    const n = Number(crudo);
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Datos para transferencia (los mismos que usa Cobranza en sus mensajes). */
+const DATOS_TRANSFERENCIA = [
+    'Banco Pichincha · Cuenta de Ahorros',
+    'Titular: Roberto Santiago Córdova Ramírez',
+    'RUC: 0705787745001',
+].join('\n');
+
+/**
+ * `honorarios`: si viene, el mensaje de declaración incluye el cobro con el
+ * valor y los datos para transferir (lo que pidió Santiago: notificar la
+ * declaración y de paso cobrar).
+ */
+export function plantilla(
+    tipo: TipoNotificacion,
+    client: Pick<Client, 'name'>,
+    periodo: string,
+    honorarios?: number | null,
+): { asunto: string; cuerpo: string } {
     const nombre = client?.name || 'estimado/a cliente';
     const mes = nombrePeriodo(periodo);
     switch (tipo) {
-        case 'declaracion':
+        case 'declaracion': {
+            const cobro =
+                honorarios && honorarios > 0
+                    ? `\n\nEl valor de honorarios de este período es de $${honorarios.toFixed(2)} USD.\n${DATOS_TRANSFERENCIA}\n\nCuando hagas la transferencia, enviame el comprobante y te emito la factura.`
+                    : '';
             return {
                 asunto: `Declaración de IVA de ${mes} presentada`,
-                cuerpo: `Estimado/a ${nombre}:\n\nLe informamos que su declaración de IVA correspondiente a ${mes} fue presentada correctamente ante el SRI.\n\nAdjuntamos una copia del comprobante en PDF para su archivo.\nSi necesita una copia física o tiene alguna consulta, puede responder a este correo.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
+                cuerpo: `Estimado/a ${nombre}:\n\nLe informamos que su declaración de IVA correspondiente a ${mes} fue presentada correctamente ante el SRI.\n\nAdjuntamos una copia del comprobante en PDF para su archivo.${cobro}\nSi necesita una copia física o tiene alguna consulta, puede responder a este correo.\n\nSaludos cordiales,\nSC TRIBUTARIO`,
             };
+        }
         case 'recordatorio':
             return {
                 asunto: `Recordatorio: declaración de ${mes}`,

@@ -747,7 +747,7 @@ const [appState, setAppState] = useState<AppState>(() => {
         />
       );
       case 'bucle': return <LoopDeclaracionesScreen navigate={navigate} theme={theme === 'dark' ? 'dark' : 'light'} />;
-      case 'whatsapp': return <WhatsAppScreen navigate={navigate} />;
+      case 'whatsapp': return <WhatsAppScreen navigate={navigate} clients={clients} />;
       case 'notificaciones': return <NotificacionesScreen navigate={navigate} clients={clients} />;
       case 'calendar': return <CalendarScreen navigate={navigate} />;
       case 'reports': return <ReportsScreen navigate={navigate} />;

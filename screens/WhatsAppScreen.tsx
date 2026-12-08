@@ -17,11 +17,14 @@ import { supabase } from '../services/supabase';
 import {
   actualizarEstado,
   Notificacion,
+  telefonoDe,
 } from '../services/notifications';
 import type { Screen } from '../types';
+import type { Client } from '../types/client';
 
 interface WhatsAppScreenProps {
   navigate: (screen: Screen) => void;
+  clients: Client[];
 }
 
 interface WhatsAppBotConfig {
@@ -43,7 +46,7 @@ const esPendienteAprobacion = (n: Notificacion): boolean =>
     !n.programada_para &&
     Boolean(n.metadata?.pendienteAprobacion));
 
-export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
+export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, clients }) => {
   const [config, setConfig] = useState<WhatsAppBotConfig>({
     autoEnviarDesdeExtension: false,
     pausaEnvios: false,
@@ -151,6 +154,47 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
     return enviosWhatsApp.filter((n) => (n.estado as string) === filtroEstado);
   }, [enviosWhatsApp, filtroEstado]);
 
+  /**
+   * Declaraciones ya presentadas (con PDF) del período más nuevo que todavía
+   * NO tienen aviso por WhatsApp. Explica el «solo veo 3»: sin teléfono no se
+   * crea fila, y sin fila no aparece en esta pantalla.
+   */
+  const pendientesNotificar = useMemo(() => {
+    const periodos = new Set<string>();
+    clients.forEach((c) =>
+      (c.declarations || []).forEach((d) => {
+        const p = String(d.period || '').split(':')[0].trim();
+        if (/^\d{4}-\d{2}$/.test(p)) periodos.add(p);
+      }),
+    );
+    const ultimo = Array.from(periodos).sort().reverse()[0] || '';
+    if (!ultimo) return { periodo: '', total: 0, conTel: 0, sinTel: 0 };
+    const avisados = new Set(
+      notificaciones
+        .filter((n) => n.tipo === 'declaracion' && n.canal === 'whatsapp')
+        .map((n) => `${n.ruc}|${String(n.periodo || '').split(':')[0].trim()}`),
+    );
+    let total = 0;
+    let conTel = 0;
+    let sinTel = 0;
+    clients.forEach((c) => {
+      const decl = (c.declarations || []).find((d) => {
+        const p = String(d.period || '').split(':')[0].trim();
+        if (p !== ultimo) return false;
+        const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+        if (tipo !== 'IVA') return false;
+        const contenido = String(d.proof_file?.content || '');
+        return Boolean(d.proof_file?.url) || contenido.length > 200;
+      });
+      if (!decl) return;
+      if (avisados.has(`${c.ruc}|${ultimo}`)) return;
+      total++;
+      if (telefonoDe(c)) conTel++;
+      else sinTel++;
+    });
+    return { periodo: ultimo, total, conTel, sinTel };
+  }, [clients, notificaciones]);
+
   const aprobarEnvio = async (id: string) => {
     setBusyId(id);
     try {
@@ -233,6 +277,24 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
           </button>
         </div>
       </div>
+
+      {/* Declaraciones listas que todavía no tienen aviso encolado */}
+      {pendientesNotificar.total > 0 && (
+        <button
+          onClick={() => navigate('notificaciones')}
+          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-left text-xs text-sky-200 hover:bg-sky-500/15"
+        >
+          <span>
+            📄 <strong>{pendientesNotificar.total}</strong> declaración(es) de{' '}
+            {pendientesNotificar.periodo} todavía no tienen aviso por WhatsApp
+            {' '}({pendientesNotificar.conTel} con teléfono, {pendientesNotificar.sinTel} sin teléfono).
+            Cargá números o encolá los envíos desde Notificaciones.
+          </span>
+          <span className="shrink-0 rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950">
+            Ir a Notificaciones
+          </span>
+        </button>
+      )}
 
       {/* Interruptores de control Extensión <-> Bot */}
       <div className="grid gap-4 md:grid-cols-2">

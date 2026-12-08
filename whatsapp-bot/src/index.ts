@@ -1190,19 +1190,51 @@ function etiquetaTipoDeclaracion(tipo?: string | null): string {
 function plantillaDeclaracionPresentada(
   nombre: string,
   periodo: string,
-  tipo?: string | null
+  tipo?: string | null,
+  honorarios?: number | null,
+  cobrar = false
 ): string {
   const saludo = nombre ? `¡Hola ${nombre}!` : '¡Hola!';
-  return [
+  const lineas = [
     `${saludo} 👋`,
     '',
     `Tu ${etiquetaTipoDeclaracion(tipo)} de ${nombrePeriodoLegible(periodo)} ya fue presentada ante el SRI. Te adjunto el comprobante oficial en PDF para tu archivo.`,
+  ];
+  if (cobrar) {
+    const monto =
+      typeof honorarios === 'number' && honorarios > 0
+        ? `El valor de honorarios de este período es de *$${honorarios.toFixed(2)} USD*.`
+        : 'Quedamos atentos al pago de honorarios de este período.';
+    lineas.push(
+      '',
+      monto,
+      'Podés transferir a:',
+      'Banco Pichincha · Cuenta de Ahorros',
+      'Titular: Roberto Santiago Córdova Ramírez',
+      'RUC: 0705787745001',
+      '',
+      'Cuando hagas la transferencia, enviame el comprobante por este mismo chat y te emito la factura.'
+    );
+  }
+  lineas.push(
     '',
     'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
     '',
     'Saludos cordiales,',
-    'SC TRIBUTARIO',
-  ].join('\n');
+    'SC TRIBUTARIO'
+  );
+  return lineas.join('\n');
+}
+
+/** Honorarios mensuales del cliente (0 = no definido). */
+function honorariosDeCliente(cliente: any): number | null {
+  const crudo =
+    cliente?.fee_structure?.monthly ??
+    cliente?.custom_service_fee ??
+    cliente?.customServiceFee ??
+    0;
+  const n = Number(crudo);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 function telefonoNormalizadoDeCliente(cliente: any): string {
@@ -1293,7 +1325,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
 
     const { data: clientes, error } = await supabase
       .from('clients')
-      .select('id,ruc,name,phones,email,tax_profile,declaration_history')
+      .select('id,ruc,name,phones,email,tax_profile,fee_structure,custom_service_fee,declaration_history')
       .limit(1000);
     if (error || !Array.isArray(clientes)) {
       console.warn('⚠️ [NOTIF] No se pudo leer clients para reconciliar:', error?.message);
@@ -1311,6 +1343,8 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
       pdfUrl: string;
       tel: string;
       email: string;
+      honorarios: number | null;
+      cobrar: boolean;
     };
     const porClave = new Map<string, Candidato>();
 
@@ -1322,7 +1356,9 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
         Date.parse(String(decl?.updatedAt || decl?.declaredAt || decl?.created_at || '')) || 0;
       if (!ts || ts < corteMs) return;
       if (/por_pagar|inconsisten/i.test(String(decl?.status || ''))) return;
-      if ((decl as any)?.is_notified_whatsapp === true) return;
+      // OJO: NO se salta por `is_notified_whatsapp`. Ese check lo marca a mano
+      // la matriz de declaraciones y estaba escondiendo declaraciones sin
+      // aviso real; la fuente de verdad de "ya avisado" es `notifications`.
       const pdfUrl = urlDeDeclaracion(decl);
       const tienePdf = Boolean(pdfUrl) || Boolean(pdfDesdeDataUri(contenidoDeDeclaracion(decl)));
       if (!tienePdf) return;
@@ -1338,6 +1374,8 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
         pdfUrl,
         tel: telefonoNormalizadoDeCliente(cliente),
         email: emailDeCliente(cliente),
+        honorarios: honorariosDeCliente(cliente),
+        cobrar: !Boolean((decl as any)?.is_paid),
       });
     };
 
@@ -1347,7 +1385,7 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     const { data: sriDecls } = await supabase
       .from('sri_declaraciones')
       .select(
-        'id,client_id,type,period,status,proof_file,is_notified_whatsapp,created_at,updated_at'
+        'id,client_id,type,period,status,proof_file,is_notified_whatsapp,is_paid,created_at,updated_at'
       )
       .order('updated_at', { ascending: false })
       .limit(500);
@@ -1413,7 +1451,13 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             tipo: 'declaracion',
             destinatario: cand.tel,
             asunto: `${etiqueta} ${cand.periodo}`,
-            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, cand.tipo),
+            cuerpo: plantillaDeclaracionPresentada(
+              cand.nombre,
+              cand.periodo,
+              cand.tipo,
+              cand.honorarios,
+              cand.cobrar
+            ),
             periodo: cand.periodo,
             estado,
             programada_para: null,
@@ -1437,7 +1481,13 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             asunto: `${
               etiqueta.charAt(0).toUpperCase() + etiqueta.slice(1)
             } de ${nombrePeriodoLegible(cand.periodo)} presentada`,
-            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, cand.tipo),
+            cuerpo: plantillaDeclaracionPresentada(
+              cand.nombre,
+              cand.periodo,
+              cand.tipo,
+              cand.honorarios,
+              cand.cobrar
+            ),
             periodo: cand.periodo,
             estado,
             programada_para: null,

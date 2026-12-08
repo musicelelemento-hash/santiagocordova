@@ -24,6 +24,7 @@ import {
   esPorAprobar,
   esProgramadaPorEnviar,
   estadoColor,
+  honorariosDeCliente,
   listarNotificaciones,
   nombrePeriodo,
   plantilla,
@@ -146,6 +147,15 @@ const emailDe = (c: Client): string => {
   return /@/.test(e) ? e : '';
 };
 
+/** Minúsculas y sin acentos, para comparar nombres pegados a mano. */
+const normalizarTexto = (t: string): string =>
+  String(t || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /** Los períodos pueden venir como «2026-05» o «2026-05:IVA»: siempre trabajamos con la parte limpia. */
 const periodoLimpio = (p?: string | null): string => String(p || '').split(':')[0].trim();
 
@@ -224,6 +234,8 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
   const [telInputs, setTelInputs] = useState<Record<string, string>>({});
   const [guardandoTel, setGuardandoTel] = useState<string | null>(null);
   const [telRecienGuardados, setTelRecienGuardados] = useState<string[]>([]);
+  const [cargaMasiva, setCargaMasiva] = useState('');
+  const [cargandoMasivo, setCargandoMasivo] = useState(false);
 
   // Bandeja
   const [filtroCanal, setFiltroCanal] = useState<FiltroCanal>('todos');
@@ -471,7 +483,7 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
     setBusyId(`encolar-${canal}`);
     try {
       const filas = objetivos.map(({ client, pdf }) => {
-        const { asunto, cuerpo } = plantilla('declaracion', client, periodoSeleccionado);
+        const { asunto, cuerpo } = plantilla('declaracion', client, periodoSeleccionado, honorariosDeCliente(client));
         return {
           ruc: client.ruc,
           cliente_nombre: client.name || '',
@@ -576,7 +588,7 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
         .update({ phones: Array.from(new Set([...actuales, escrito])) })
         .eq('id', fila.client.id);
       if (error) throw error;
-      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo);
+      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo, honorariosDeCliente(fila.client));
       await crearNotificaciones([
         {
           ruc,
@@ -602,6 +614,102 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
       avisar(`No se pudo guardar el teléfono: ${mensajeDeError(e)}`);
     } finally {
       setGuardandoTel(null);
+    }
+  };
+
+  /**
+   * Carga rápida: el usuario pega líneas «RUC o NOMBRE ; teléfono» (o tabulado
+   * desde Excel). Se busca la declaración pendiente, se guarda el celular en la
+   * ficha y se encola el aviso (con honorarios, si están definidos) en un paso.
+   */
+  const guardarTelefonosEnLote = async () => {
+    const lineas = cargaMasiva
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lineas.length) {
+      avisar('Pegá al menos una línea con RUC/nombre y teléfono.');
+      return;
+    }
+    setCargandoMasivo(true);
+    try {
+      let guardados = 0;
+      let encolados = 0;
+      const noEncontrados: string[] = [];
+      for (const linea of lineas) {
+        const nums = (linea.match(/\d[\d\s-]{6,}/g) || []).map((n) => n.replace(/\D/g, ''));
+        const rucCandidato = nums.find((n) => n.length === 13) || '';
+        const telCrudo =
+          [...nums].reverse().find((n) => n.length >= 9 && n.length <= 11) || '';
+        let tel = '';
+        if (telCrudo.length === 10 && telCrudo.startsWith('0')) tel = `593${telCrudo.slice(1)}`;
+        else if (telCrudo.length === 9) tel = `593${telCrudo}`;
+        else if (telCrudo.length === 11 && telCrudo.startsWith('593')) tel = telCrudo;
+        if (!tel) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        const nombreBuscado = normalizarTexto(linea.replace(/[\d;,\t|]/g, ' '));
+        const palabras = nombreBuscado.split(' ').filter((w) => w.length > 2);
+        const fila = faltanTelefono.find((f) => {
+          if (rucCandidato && f.client.ruc === rucCandidato) return true;
+          const nombre = normalizarTexto(String(f.client.name || f.client.tradeName || ''));
+          return palabras.length > 0 && palabras.every((w) => nombre.includes(w));
+        });
+        if (!fila) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        const actuales = Array.isArray(fila.client.phones)
+          ? fila.client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
+          : [];
+        const celularLocal = tel.startsWith('593') ? `0${tel.slice(3)}` : tel;
+        const { error } = await supabase
+          .from('clients')
+          .update({ phones: Array.from(new Set([...actuales, celularLocal])) })
+          .eq('id', fila.client.id);
+        if (error) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        guardados++;
+        const { asunto, cuerpo } = plantilla(
+          'declaracion',
+          fila.client,
+          fila.periodo,
+          honorariosDeCliente(fila.client),
+        );
+        await crearNotificaciones([
+          {
+            ruc: fila.client.ruc,
+            cliente_nombre: fila.client.name || '',
+            canal: 'whatsapp',
+            tipo: 'declaracion',
+            destinatario: tel,
+            asunto,
+            cuerpo,
+            periodo: fila.periodo,
+            metadata: {
+              source: 'web_carga_masiva_telefonos',
+              pdfUrl: /^https?:\/\//i.test(fila.pdf) ? fila.pdf : null,
+            },
+          },
+        ]);
+        encolados++;
+        setTelRecienGuardados((prev) => [...prev, fila.client.ruc]);
+      }
+      await cargarNotificaciones(true);
+      avisar(
+        `Guardados ${guardados} teléfonos y encolados ${encolados} avisos.` +
+          (noEncontrados.length
+            ? ` No pude con: ${noEncontrados.slice(0, 3).join(' | ')}${noEncontrados.length > 3 ? ' …' : ''}`
+            : ''),
+      );
+      setCargaMasiva('');
+    } catch (e) {
+      avisar(`No se pudo guardar la lista: ${mensajeDeError(e)}`);
+    } finally {
+      setCargandoMasivo(false);
     }
   };
 
@@ -1222,6 +1330,35 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
             Estas declaraciones <strong>ya están presentadas y tienen PDF</strong>, pero no se pueden enviar
             por WhatsApp porque al cliente le falta el teléfono. Escribí el número: se guarda en la ficha y
             se encola el aviso en el mismo paso, y el bot lo manda en menos de un minuto.
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-white">Carga rápida (Excel / lista)</div>
+                <p className="mt-1 max-w-xl text-xs text-slate-400">
+                  Pegá una línea por cliente con{' '}
+                  <span className="font-mono text-slate-200">RUC; teléfono</span> o{' '}
+                  <span className="font-mono text-slate-200">NOMBRE; teléfono</span>. Se guarda el número y
+                  se encola el aviso con comprobante y cobro de honorarios.
+                </p>
+              </div>
+              <button
+                onClick={() => void guardarTelefonosEnLote()}
+                disabled={cargandoMasivo || !cargaMasiva.trim()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {cargandoMasivo ? 'Guardando…' : 'Guardar y encolar'}
+              </button>
+            </div>
+            <textarea
+              value={cargaMasiva}
+              onChange={(e) => setCargaMasiva(e.target.value)}
+              rows={4}
+              placeholder={'0705397206001; 0987654321\nRAMON PACHECO; 0987654321'}
+              className="mt-3 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/40 focus:outline-none"
+            />
           </div>
           {faltanTelefono.length === 0 ? (
             <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
