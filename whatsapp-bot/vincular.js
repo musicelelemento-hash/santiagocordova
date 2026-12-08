@@ -46,22 +46,29 @@ function arrancarBot() {
  */
 async function probarEntrega(sock) {
   const me = sock.user || {};
-  const lid = String(me.lid || '').split(':')[0];
+  const lid = String(me.lid || '').split(':')[0].replace(/@lid$/, '');
   const target = lid ? `${lid}@lid` : '';
   if (!target) return 'sin-jid';
   let idEnviado = null;
+  const quitar = (fn) => {
+    try {
+      if (sock.ev && typeof sock.ev.off === 'function') sock.ev.off('messages.update', fn);
+    } catch {
+      /* el emisor ya se cerró */
+    }
+  };
   const espera = new Promise((resolve) => {
     const revisar = (updates) => {
       for (const u of updates) {
         if (u && u.key && u.key.id === idEnviado && u.update && Number(u.update.status) >= 3) {
-          sock.ev.off('messages.update', revisar);
+          quitar(revisar);
           resolve('ok');
         }
       }
     };
     sock.ev.on('messages.update', revisar);
     setTimeout(() => {
-      sock.ev.off('messages.update', revisar);
+      quitar(revisar);
       resolve('sin-ack');
     }, 20_000);
   });
@@ -129,10 +136,27 @@ async function probarEntrega(sock) {
       console.log('  WhatsApp Business  →  ⋮ (menú)  →  Dispositivos vinculados');
       console.log('  →  Vincular dispositivo  →  "Vincular con número de teléfono"');
       console.log('  →  escribí el código de arriba.');
-      console.log('\nEsperando la vinculación (tenés hasta 5 minutos)...\n');
+      console.log('\nEl código caduca rápido: tené el celular a mano ANTES de leerlo.');
+      console.log('Esperando la vinculación (hasta 5 minutos)...\n');
+      // Si el código caduca, se pide otro y se muestra el nuevo.
+      let refrescos = 0;
+      const refrescar = setInterval(async () => {
+        if (vinculado || refrescos >= 3) {
+          clearInterval(refrescar);
+          return;
+        }
+        refrescos++;
+        try {
+          const nuevo = await sock.requestPairingCode(telefono);
+          const lindo = String(nuevo || '').length === 8 ? `${nuevo.slice(0, 4)}-${nuevo.slice(4)}` : nuevo;
+          console.log(`\n⏳ Código anterior caducado. NUEVO CÓDIGO: ${lindo}  (usá éste)\n`);
+        } catch {
+          clearInterval(refrescar);
+        }
+      }, 90_000);
     } catch (e) {
       console.error('❌ No se pudo pedir el código de vinculación:', e && e.message);
-      console.error('   Probá de nuevo o usá el QR que aparece abajo.');
+      console.error('   Probá de nuevo o usá el QR que aparece arriba.');
     }
   };
 

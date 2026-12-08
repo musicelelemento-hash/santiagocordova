@@ -10,7 +10,12 @@ echo.
 echo Esto reemplaza la sesion de WhatsApp del bot (la actual quedo
 echo corrupta: los clientes no reciben los mensajes).
 echo.
-echo ANTES: cerra el bot si lo tenes corriendo.
+echo IMPORTANTE antes de empezar: tené el CELULAR en la mano y abri
+echo   WhatsApp Business - Menu - Dispositivos vinculados
+echo   y cerra ahi las sesiones viejas (dejá solo el telefono).
+echo.
+echo El codigo que aparece abajo caduca rapido: escribilo en el
+echo celular apenas lo veas. Si caduca, el programa muestra otro.
 echo.
 
 echo Deteniendo el bot (si esta corriendo)...

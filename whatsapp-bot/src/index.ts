@@ -3,7 +3,8 @@ import path from 'path';
 import dotenv from 'dotenv';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
-import makeWASocket, {
+import {
+  makeWASocket,
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
