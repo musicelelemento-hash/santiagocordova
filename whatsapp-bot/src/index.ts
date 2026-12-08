@@ -1,4 +1,4 @@
-﻿import fs from 'fs';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -2340,11 +2340,10 @@ async function iniciarWhatsApp(): Promise<void> {
       ultimoReplyPorChat.set(jid, ahora);
 
       if (esAudio && !texto) {
-        const respAudio =
-          'No puedo escuchar audios por acá. ¿Me lo escribís? Gracias.';
-        await enviarSeguro(sock, jid, { text: respAudio });
+        // Audios: el bot NO responde (pedido del usuario). Queda registrado en
+        // la bandeja de conversaciones para contestar a mano si hace falta.
+        console.log(`🎧 [MSG] ${jid} mandó un audio: no se responde (queda en la bandeja).`);
         agregarAMemoria(jid, 'user', '[Audio]');
-        agregarAMemoria(jid, 'model', respAudio);
         continue;
       }
 
