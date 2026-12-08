@@ -32,6 +32,17 @@ interface WhatsAppBotConfig {
 
 const CONFIG_DOC_ID = 'whatsapp_bot_config';
 
+/**
+ * «Por aprobar» hoy se representa con `estado: 'programado'` + `programada_para: null`
+ * + `metadata.pendienteAprobacion` (el CHECK de la base NO acepta 'por_aprobar').
+ * Se aceptan las dos formas para no romper filas viejas.
+ */
+const esPendienteAprobacion = (n: Notificacion): boolean =>
+  (n.estado as string) === 'por_aprobar' ||
+  (n.estado === 'programado' &&
+    !n.programada_para &&
+    Boolean(n.metadata?.pendienteAprobacion));
+
 export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
   const [config, setConfig] = useState<WhatsAppBotConfig>({
     autoEnviarDesdeExtension: false,
@@ -126,9 +137,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
   );
 
   const conteos = useMemo(() => {
-    const porAprobar = enviosWhatsApp.filter(
-      (n) => (n.estado as string) === 'por_aprobar'
-    ).length;
+    const porAprobar = enviosWhatsApp.filter(esPendienteAprobacion).length;
     const pendientes = enviosWhatsApp.filter((n) => n.estado === 'pendiente').length;
     const enviados = enviosWhatsApp.filter((n) => n.estado === 'enviado').length;
     const fallidos = enviosWhatsApp.filter((n) => n.estado === 'fallido').length;
@@ -138,6 +147,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
 
   const enviosFiltrados = useMemo(() => {
     if (filtroEstado === 'todos') return enviosWhatsApp;
+    if (filtroEstado === 'por_aprobar') return enviosWhatsApp.filter(esPendienteAprobacion);
     return enviosWhatsApp.filter((n) => (n.estado as string) === filtroEstado);
   }, [enviosWhatsApp, filtroEstado]);
 
@@ -157,7 +167,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
 
   const aprobarTodosPorAprobar = async () => {
     const ids = enviosWhatsApp
-      .filter((n) => (n.estado as string) === 'por_aprobar')
+      .filter(esPendienteAprobacion)
       .map((n) => n.id);
     if (!ids.length) return;
     setBusyId('bulk');
@@ -403,7 +413,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
                             </span>
                           )}
                           <span className="rounded border border-white/10 px-2 py-0.5 text-[11px] uppercase text-slate-300">
-                            {est === 'por_aprobar' ? 'Por aprobar' : est}
+                            {esPendienteAprobacion(n) ? 'Por aprobar' : est}
                           </span>
                         </div>
                         {n.error && (
@@ -425,7 +435,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate }) => {
                             PDF
                           </a>
                         )}
-                        {(est === 'por_aprobar' || est === 'fallido') && (
+                        {(esPendienteAprobacion(n) || est === 'fallido') && (
                           <button
                             onClick={() => void aprobarEnvio(n.id)}
                             disabled={busyId === n.id}

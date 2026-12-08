@@ -366,6 +366,19 @@ function nombrePeriodoLegible(periodo: string): string {
 }
 
 /**
+ * Clave para comparar períodos entre tablas que los guardan distinto:
+ * `sri_declaraciones` puede tener «2026-6» y la web «2026-06».
+ */
+function clavePeriodo(periodo: string): string {
+  const s = String(periodo || '').trim().toUpperCase();
+  const semestral = s.match(/^(\d{4})[-_/ ]?S(\d)$/);
+  if (semestral) return `${semestral[1]}-S${semestral[2]}`;
+  const mensual = s.match(/^(\d{4})[-_/ ]?(\d{1,2})$/);
+  if (mensual) return `${mensual[1]}-${String(Number(mensual[2])).padStart(2, '0')}`;
+  return s;
+}
+
+/**
  * El comprobante puede venir embebido en `proof_file.content` como data URI
  * base64 (608 declaraciones de la base real están así) y no sólo como URL
  * pública en R2. Antes el bot sólo miraba `.url` y mandaba el aviso SIN PDF.
@@ -426,17 +439,84 @@ async function historialDeCliente(ruc: string): Promise<any[]> {
   return Array.isArray(hist) ? hist : [];
 }
 
+/**
+ * Declaraciones de la tabla relacional `sri_declaraciones` (una fila por
+ * declaración, con su comprobante). Es la fuente que SÍ se actualiza cuando se
+ * declara: el 08-dic-2026 la declaración de RAMON PACHECO estaba acá y NO en
+ * `clients.declaration_history`, así que el bot no la veía.
+ */
+async function declaracionesSriDeCliente(clientId: string): Promise<any[]> {
+  const { data } = await supabase
+    .from('sri_declaraciones')
+    .select('id,client_id,type,period,status,proof_file,is_notified_whatsapp,created_at,updated_at')
+    .eq('client_id', clientId)
+    .limit(200);
+  return Array.isArray(data) ? data : [];
+}
+
+async function idClientePorRuc(ruc: string): Promise<string> {
+  const { data } = await supabase.from('clients').select('id').eq('ruc', ruc).maybeSingle();
+  return String((data as any)?.id || '');
+}
+
+/** PDF de una declaración nueva que sólo está en `sri_declaraciones`. */
+async function pdfDeSriDeclaraciones(
+  ruc: string,
+  periodo: string | null
+): Promise<PdfListo | null> {
+  if (!periodo) return null;
+  try {
+    const clientId = await idClientePorRuc(ruc);
+    if (!clientId) return null;
+    const decls = await declaracionesSriDeCliente(clientId);
+    const clave = clavePeriodo(periodo);
+    const decl = decls.find((d) => clavePeriodo(String(d?.period || '')) === clave);
+    if (!decl) return null;
+    const filename = `Declaracion_${String(decl.type || 'IVA')}_${ruc}_${periodo}.pdf`;
+    const desdeContenido = pdfDesdeDataUri(contenidoDeDeclaracion(decl));
+    if (desdeContenido) return { buffer: desdeContenido, filename };
+    const buffer = await bajarPdfPorUrl(urlDeDeclaracion(decl));
+    if (buffer) return { buffer, filename };
+  } catch {
+    // Sin PDF en el registro relacional.
+  }
+  return null;
+}
+
+/** Marca `sri_declaraciones.is_notified_whatsapp` (columnas que sí existen ahí). */
+async function marcarSriNotificado(ruc: string, periodo: string | null): Promise<void> {
+  if (!ruc || !periodo) return;
+  try {
+    const clientId = await idClientePorRuc(ruc);
+    if (!clientId) return;
+    const decls = await declaracionesSriDeCliente(clientId);
+    const clave = clavePeriodo(periodo);
+    const hit = decls.find((d) => clavePeriodo(String(d?.period || '')) === clave);
+    if (!hit?.id) return;
+    await supabase
+      .from('sri_declaraciones')
+      .update({
+        is_notified_whatsapp: true,
+        notified_whatsapp_at: new Date().toISOString(),
+      })
+      .eq('id', hit.id);
+  } catch {
+    // Columnas opcionales: si la tabla cambia, no rompe el envío.
+  }
+}
+
 async function descargarPdfDeclaracion(
   ruc: string,
   periodo: string | null,
   urlDirecta?: string
 ): Promise<PdfListo | null> {
+  const clave = periodo ? clavePeriodo(periodo) : '';
   const declaraciones = await historialDeCliente(ruc);
   const decl = periodo
-    ? declaraciones.find((d: any) => String(d?.period || '') === String(periodo))
+    ? declaraciones.find((d: any) => clavePeriodo(String(d?.period || '')) === clave)
     : declaraciones[declaraciones.length - 1];
 
-  const filename = `Declaracion_IVA_${ruc}_${
+  const filename = `Declaracion_${String(decl?.type || 'IVA')}_${ruc}_${
     periodo || decl?.period || 'comprobante'
   }.pdf`;
 
@@ -449,7 +529,10 @@ async function descargarPdfDeclaracion(
     const buffer = await bajarPdfPorUrl(url);
     if (buffer) return { buffer, filename };
   }
-  return null;
+
+  // 3) La declaración nueva puede estar sólo en `sri_declaraciones`
+  //    (`clients.declaration_history` a veces no se actualiza).
+  return pdfDeSriDeclaraciones(ruc, periodo);
 }
 
 async function analizarComprobanteBancario(
@@ -927,6 +1010,11 @@ async function procesarColaWhatsApp(): Promise<void> {
         // la base (42703): la marca de "avisado" se lee de esta misma tabla
         // (`notifications`, estado `enviado` + `enviada_en`). La pantalla de
         // Notificaciones de la web la deriva de acá — no de la ficha.
+        // En `sri_declaraciones` SÍ existen esas columnas: se marcan para que
+        // la ficha y las pantallas que leen ese registro lo sepan también.
+        if (n.tipo === 'declaracion') {
+          void marcarSriNotificado(n.ruc, n.periodo || null);
+        }
 
         console.log(
           `✅ Enviado a ${n.cliente_nombre || destino}${pdf ? ' (con PDF)' : ''}`
@@ -1043,12 +1131,25 @@ async function publicarEstadoCanales(): Promise<void> {
 }
 
 /** El saludo que pide Santiago: «ya se hizo tu declaración, acá va el PDF». */
-function plantillaDeclaracionPresentada(nombre: string, periodo: string): string {
+function etiquetaTipoDeclaracion(tipo?: string | null): string {
+  const t = String(tipo || 'IVA').trim().toUpperCase();
+  if (t === 'IVA' || t === '2011') return 'declaración de IVA';
+  if (t === 'RENTA' || t === '102') return 'declaración de Renta';
+  if (t === 'ATS') return 'anexo ATS';
+  if (/^[A-Z]{3,}$/.test(t)) return `declaración de ${t}`;
+  return 'declaración';
+}
+
+function plantillaDeclaracionPresentada(
+  nombre: string,
+  periodo: string,
+  tipo?: string | null
+): string {
   const saludo = nombre ? `¡Hola ${nombre}!` : '¡Hola!';
   return [
     `${saludo} 👋`,
     '',
-    `Tu declaración de IVA de ${nombrePeriodoLegible(periodo)} ya fue presentada ante el SRI. Te adjunto el comprobante oficial en PDF para tu archivo.`,
+    `Tu ${etiquetaTipoDeclaracion(tipo)} de ${nombrePeriodoLegible(periodo)} ya fue presentada ante el SRI. Te adjunto el comprobante oficial en PDF para tu archivo.`,
     '',
     'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
     '',
@@ -1106,13 +1207,15 @@ async function yaExisteAviso(
 ): Promise<boolean> {
   const { data } = await supabase
     .from('notifications')
-    .select('id')
+    .select('id,periodo')
     .eq('ruc', ruc)
-    .eq('periodo', periodo)
     .eq('tipo', 'declaracion')
     .eq('canal', canal)
-    .limit(1);
-  return Array.isArray(data) && data.length > 0;
+    .limit(200);
+  const clave = clavePeriodo(periodo);
+  return (Array.isArray(data) ? data : []).some(
+    (n: any) => clavePeriodo(String(n?.periodo || '')) === clave
+  );
 }
 
 async function reconciliarDeclaracionesAVisos(): Promise<void> {
@@ -1120,83 +1223,141 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
   reconciliando = true;
   try {
     const cfg = await leerConfigBot();
+    const manual = !cfg.autoEnviarDesdeExtension;
     const marca = await leerMarcaDeAgua();
     if (!marca) {
       const ahora = new Date().toISOString();
       await guardarMarcaDeAgua(ahora);
-      ultimaReconciliacion = {
-        cuando: ahora,
-        revisadas: 0,
-        encoladas: 0,
-        watermark: ahora,
-      };
+      ultimaReconciliacion = { cuando: ahora, revisadas: 0, encoladas: 0, watermark: ahora };
       console.log(
         `📌 [NOTIF] Primer arranque del reconciliador: marca de agua en ${ahora} (no se reenvía el histórico).`
       );
       return;
     }
-
     const desdeMs = Date.parse(marca) || 0;
+
+    // Modo MANUAL (envío automático apagado, Santiago aprueba con un clic):
+    // se miran los últimos 45 días SIN depender de la marca de agua, para que
+    // entre una declaración hecha antes de esta versión o mientras el bot
+    // estaba apagado. Nada sale sin aprobación, así que es seguro.
+    // Modo AUTOMÁTICO: se respeta la marca de agua para no soltar el histórico.
+    const ventanaManualMs = 45 * 24 * 60 * 60_000;
+    const corteMs = manual ? Date.now() - ventanaManualMs : desdeMs;
+
     const { data: clientes, error } = await supabase
       .from('clients')
-      .select('ruc,name,phones,email,declaration_history')
+      .select('id,ruc,name,phones,email,tax_profile,declaration_history')
       .limit(1000);
     if (error || !Array.isArray(clientes)) {
       console.warn('⚠️ [NOTIF] No se pudo leer clients para reconciliar:', error?.message);
       return;
     }
+    const clientesPorId = new Map<string, any>();
+    for (const c of clientes as any[]) clientesPorId.set(String(c.id), c);
 
     type Candidato = {
       ruc: string;
       nombre: string;
       periodo: string;
+      tipo: string;
       ts: number;
       pdfUrl: string;
       tel: string;
       email: string;
     };
+    const porClave = new Map<string, Candidato>();
 
-    const candidatos: Candidato[] = [];
+    const agregar = (cliente: any, decl: any, tipo: string): void => {
+      if (!cliente) return;
+      const periodo = String(decl?.period || '').trim();
+      if (!periodo) return;
+      const ts =
+        Date.parse(String(decl?.updatedAt || decl?.declaredAt || decl?.created_at || '')) || 0;
+      if (!ts || ts < corteMs) return;
+      if (/por_pagar|inconsisten/i.test(String(decl?.status || ''))) return;
+      if ((decl as any)?.is_notified_whatsapp === true) return;
+      const pdfUrl = urlDeDeclaracion(decl);
+      const tienePdf = Boolean(pdfUrl) || Boolean(pdfDesdeDataUri(contenidoDeDeclaracion(decl)));
+      if (!tienePdf) return;
+      const clave = `${cliente.ruc}|${clavePeriodo(periodo)}`;
+      const previo = porClave.get(clave);
+      if (previo && previo.ts >= ts) return;
+      porClave.set(clave, {
+        ruc: String(cliente.ruc || ''),
+        nombre: String(cliente.name || ''),
+        periodo,
+        tipo,
+        ts,
+        pdfUrl,
+        tel: telefonoNormalizadoDeCliente(cliente),
+        email: emailDeCliente(cliente),
+      });
+    };
+
+    // 1) `sri_declaraciones`: una fila por declaración, con su comprobante.
+    //    Es la tabla que SÍ se actualiza al declarar (la de RAMON LENIN del
+    //    08-dic-2026 estaba acá y no en clients.declaration_history).
+    const { data: sriDecls } = await supabase
+      .from('sri_declaraciones')
+      .select(
+        'id,client_id,type,period,status,proof_file,is_notified_whatsapp,created_at,updated_at'
+      )
+      .order('updated_at', { ascending: false })
+      .limit(500);
+    for (const decl of (Array.isArray(sriDecls) ? sriDecls : []) as any[]) {
+      agregar(clientesPorId.get(String(decl.client_id)), decl, String(decl?.type || 'IVA'));
+    }
+
+    // 2) `clients.declaration_history`: el histórico que la web sí muestra.
     for (const c of clientes as any[]) {
-      const hist = Array.isArray(c.declaration_history) ? c.declaration_history : [];
-      for (const d of hist) {
-        const periodo = String(d?.period || '').trim();
-        if (!periodo) continue;
-        const ts =
-          Date.parse(String(d?.updatedAt || d?.declaredAt || d?.created_at || '')) || 0;
-        if (!ts || ts <= desdeMs) continue;
-        const pdfUrl = urlDeDeclaracion(d);
-        const tienePdf = Boolean(pdfUrl) || Boolean(pdfDesdeDataUri(contenidoDeDeclaracion(d)));
-        if (!tienePdf) continue;
-        if (/por_pagar|inconsisten/i.test(String(d?.status || ''))) continue;
-        const tel = telefonoNormalizadoDeCliente(c);
-        const email = emailDeCliente(c);
-        if (!tel && !email) continue;
-        candidatos.push({
-          ruc: String(c.ruc || ''),
-          nombre: String(c.name || ''),
-          periodo,
-          ts,
-          pdfUrl,
-          tel,
-          email,
-        });
+      for (const decl of Array.isArray(c.declaration_history) ? c.declaration_history : []) {
+        agregar(c, decl, String(decl?.type || 'IVA'));
       }
     }
 
+    // Sólo IVA y sólo la declaración del período MÁS NUEVO de cada cliente (por
+    // período fiscal, no por fecha de guardado: un re-sync puede tocar filas
+    // viejas). El aviso automático es el del mes que se acaba de declarar; los
+    // períodos viejos u otras obligaciones se mandan a mano desde
+    // «Notificaciones → Por período».
+    const masNuevoPorRuc = new Map<string, Candidato>();
+    for (const cand of porClave.values()) {
+      if (String(cand.tipo || '').toUpperCase() !== 'IVA') continue;
+      const previo = masNuevoPorRuc.get(cand.ruc);
+      if (!previo) {
+        masNuevoPorRuc.set(cand.ruc, cand);
+        continue;
+      }
+      const cmp = clavePeriodo(cand.periodo).localeCompare(clavePeriodo(previo.periodo));
+      if (cmp > 0 || (cmp === 0 && cand.ts > previo.ts)) {
+        masNuevoPorRuc.set(cand.ruc, cand);
+      }
+    }
+    const candidatos = [...masNuevoPorRuc.values()].filter(
+      (c) => Boolean(c.tel) || (Boolean(c.email) && estadoResend.operativo)
+    );
     candidatos.sort((a, b) => a.ts - b.ts);
-    const elegidos = candidatos.slice(0, RECONCILIAR_MAX_POR_VUELTA);
+    const maxPorVuelta = manual ? 30 : RECONCILIAR_MAX_POR_VUELTA;
+    const elegidos = candidatos.slice(0, maxPorVuelta);
 
     let encoladas = 0;
-    let maxTs = desdeMs;
+    let maxTs = corteMs;
+    const sinTelefono: string[] = [];
+    for (const cand of masNuevoPorRuc.values()) {
+      if (!cand.tel) {
+        sinTelefono.push(`${cand.nombre || cand.ruc} (${cand.ruc}) ${cand.periodo}`);
+      }
+    }
     for (const cand of elegidos) {
       try {
-        const estado = cfg.autoEnviarDesdeExtension ? 'pendiente' : 'programado';
+        const estado = manual ? 'programado' : 'pendiente';
         const metadata = {
           pdfUrl: cand.pdfUrl || null,
           source: 'bot_reconciliador',
-          pendienteAprobacion: !cfg.autoEnviarDesdeExtension,
+          pendienteAprobacion: manual,
+          tipoDeclaracion: cand.tipo,
         };
+        const etiqueta = etiquetaTipoDeclaracion(cand.tipo);
         if (cand.tel && !(await yaExisteAviso(cand.ruc, cand.periodo, 'whatsapp'))) {
           await supabase.from('notifications').insert({
             ruc: cand.ruc,
@@ -1204,24 +1365,32 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
             canal: 'whatsapp',
             tipo: 'declaracion',
             destinatario: cand.tel,
-            asunto: `Declaración de IVA ${cand.periodo}`,
-            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo),
+            asunto: `${etiqueta} ${cand.periodo}`,
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, cand.tipo),
             periodo: cand.periodo,
             estado,
             programada_para: null,
             metadata,
           });
           encoladas++;
+        } else if (!cand.tel) {
+          // Ya se lista aparte en `sinTelefono` (una vez por declaración).
         }
-        if (cand.email && estadoResend.operativo && !(await yaExisteAviso(cand.ruc, cand.periodo, 'email'))) {
+        if (
+          cand.email &&
+          estadoResend.operativo &&
+          !(await yaExisteAviso(cand.ruc, cand.periodo, 'email'))
+        ) {
           await supabase.from('notifications').insert({
             ruc: cand.ruc,
             cliente_nombre: cand.nombre || null,
             canal: 'email',
             tipo: 'declaracion',
             destinatario: cand.email,
-            asunto: `Declaración de IVA de ${nombrePeriodoLegible(cand.periodo)} presentada`,
-            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo),
+            asunto: `${
+              etiqueta.charAt(0).toUpperCase() + etiqueta.slice(1)
+            } de ${nombrePeriodoLegible(cand.periodo)} presentada`,
+            cuerpo: plantillaDeclaracionPresentada(cand.nombre, cand.periodo, cand.tipo),
             periodo: cand.periodo,
             estado,
             programada_para: null,
@@ -1242,14 +1411,23 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     if (nuevoDesde !== marca) await guardarMarcaDeAgua(nuevoDesde);
     ultimaReconciliacion = {
       cuando: new Date().toISOString(),
-      revisadas: candidatos.length,
+      revisadas: porClave.size,
       encoladas,
       watermark: nuevoDesde,
     };
     void publicarEstadoCanales();
     if (encoladas) {
       console.log(
-        `📨 [NOTIF] Reconciliador encoló ${encoladas} aviso(s) de ${elegidos.length} declaración(es) nuevas.`
+        `📨 [NOTIF] Reconciliador encoló ${encoladas} aviso(s) ${
+          manual ? '(esperando tu aprobación)' : '(salida automática)'
+        } de ${elegidos.length} declaración(es).`
+      );
+    }
+    if (sinTelefono.length) {
+      console.log(
+        `📵 [NOTIF] ${sinTelefono.length} declaración(es) de IVA sin teléfono cargado (no se puede avisar por WhatsApp): ${sinTelefono
+          .slice(0, 8)
+          .join(' · ')}`
       );
     }
   } finally {
@@ -1362,6 +1540,9 @@ async function procesarColaEmail(): Promise<void> {
             error: null,
           })
           .eq('id', n.id);
+        if (n.tipo === 'declaracion') {
+          void marcarSriNotificado(n.ruc, n.periodo || null);
+        }
         console.log(`📧 [EMAIL] Enviado a ${to}${pdf ? ' (con PDF)' : ''}`);
       } catch (err: any) {
         await supabase
