@@ -110,6 +110,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [chatActivo, setChatActivo] = useState<string | null>(null);
   const [respuestaManual, setRespuestaManual] = useState('');
   const [enviandoManual, setEnviandoManual] = useState(false);
+  const [encolandoTodos, setEncolandoTodos] = useState(false);
   const [minutosControl, setMinutosControl] = useState(60);
   const [tickChats, setTickChats] = useState(0);
   const [baseBotOk, setBaseBotOk] = useState(BOT_LOCAL_URL);
@@ -498,6 +499,49 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     };
   }, [clients, notificaciones]);
 
+  /** «Correr todo de una»: encola el comprobante a todos los pendientes con teléfono. */
+  const encolarTodosLosPendientes = async () => {
+    const pendientes = avisosPeriodo.filas.filter((f) => f.estado === 'sin_aviso' && f.tel);
+    if (!pendientes.length) {
+      setFeedback('No hay declarados pendientes con teléfono cargado.');
+      setTimeout(() => setFeedback(null), 3000);
+      return;
+    }
+    setEncolandoTodos(true);
+    try {
+      const filas = pendientes.map((f) => {
+        const { asunto, cuerpo } = plantilla('declaracion', f.client, f.periodo);
+        return {
+          ruc: f.ruc,
+          cliente_nombre: f.nombre,
+          canal: 'whatsapp' as const,
+          tipo: 'declaracion' as const,
+          destinatario: f.tel,
+          asunto,
+          cuerpo,
+          periodo: f.periodo,
+          metadata: {
+            source: 'web_whatsapp_panel_bulk',
+            pdfUrl: f.pdf || null,
+          },
+        };
+      });
+      await crearNotificaciones(filas);
+      setFeedback(
+        `${filas.length} aviso(s) encolados. El bot los envía 1 por 1 (18 s entre clientes).`,
+      );
+      setTimeout(() => setFeedback(null), 4000);
+      await cargarTodo();
+    } catch (e) {
+      setFeedback(
+        `No se pudieron encolar: ${e instanceof Error ? e.message : 'error'}`,
+      );
+      setTimeout(() => setFeedback(null), 4000);
+    } finally {
+      setEncolandoTodos(false);
+    }
+  };
+
   const encolarAviso = async (fila: {
     client: Client;
     ruc: string;
@@ -629,12 +673,25 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                 <strong>{avisosPeriodo.sinTelefono}</strong>
               </p>
             </div>
-            <button
-              onClick={() => navigate('notificaciones')}
-              className="rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
-            >
-              Cargar teléfonos / ver detalle
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {avisosPeriodo.pendientes > 0 && (
+                <button
+                  onClick={() => void encolarTodosLosPendientes()}
+                  disabled={encolandoTodos}
+                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {encolandoTodos
+                    ? 'Encolando…'
+                    : `Enviar a todos los pendientes (${avisosPeriodo.pendientes})`}
+                </button>
+              )}
+              <button
+                onClick={() => navigate('notificaciones')}
+                className="rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
+              >
+                Cargar teléfonos / ver detalle
+              </button>
+            </div>
           </div>
           <div className="mt-3 max-h-72 overflow-auto rounded-xl border border-white/10 bg-slate-950/40">
             <table className="w-full text-left text-[11px]">

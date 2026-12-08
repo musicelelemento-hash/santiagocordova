@@ -9,6 +9,7 @@ import {
   Inbox,
   Mail,
   MessageCircle,
+  Phone,
   RefreshCw,
   Search,
   Send,
@@ -42,7 +43,7 @@ interface NotificacionesScreenProps {
   clients: Client[];
 }
 
-type Tab = 'bandeja' | 'periodo' | 'pagos' | 'telefono';
+type Tab = 'bandeja' | 'periodo' | 'pagos' | 'telefono' | 'solo-telefono';
 type FiltroEstado = 'todos' | 'por_aprobar' | EstadoNotificacion;
 type FiltroCanal = 'todos' | CanalNotificacion;
 type VistaPeriodo = 'todos' | 'declarados' | 'sin_declarar';
@@ -713,6 +714,143 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
     }
   };
 
+  /**
+   * «Solo teléfono»: TODOS los clientes activos sin número, sin importar si
+   * tienen declaraciones pendientes o no (semestrales, anuales, PDFs viejos,
+   * negocios cerrados). Acá sólo se registra el número: NO se encola nada.
+   */
+  const clientesSinTelefono = useMemo(() => {
+    const filas = clients
+      .filter(
+        (c) =>
+          esClienteActivo(c) &&
+          !telefonoDe(c) &&
+          !telRecienGuardados.includes(c.ruc),
+      )
+      .map((client) => {
+        const decls = (client.declarations || [])
+          .slice()
+          .sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')));
+        const ult = decls[0];
+        return {
+          client,
+          ultimoPeriodo: ult ? periodoLimpio(ult.period) : '',
+          ultimoTipo: ult ? String((ult as unknown as { type?: string }).type || 'IVA') : '',
+          totalDeclaraciones: decls.length,
+        };
+      });
+    filas.sort(
+      (a, b) =>
+        a.ultimoPeriodo.localeCompare(b.ultimoPeriodo) ||
+        a.client.name.localeCompare(b.client.name),
+    );
+    return filas;
+  }, [clients, telRecienGuardados]);
+
+  const normalizarTelEcuador = (escrito: string): string => {
+    const digitos = String(escrito || '').replace(/\D/g, '');
+    if (digitos.length === 10 && digitos.startsWith('0')) return `593${digitos.slice(1)}`;
+    if (digitos.length === 9) return `593${digitos}`;
+    if (digitos.length === 12 && digitos.startsWith('593')) return digitos;
+    return '';
+  };
+
+  /** Guarda el número en la ficha. NO encola ni envía nada. */
+  const guardarSoloTelefono = async (client: Client, escritoRaw: string) => {
+    const escrito = String(escritoRaw || '').trim();
+    const tel = normalizarTelEcuador(escrito);
+    if (!tel) {
+      avisar('Teléfono inválido: 09XXXXXXXX o 5939XXXXXXXX.');
+      return;
+    }
+    setGuardandoTel(client.ruc);
+    try {
+      const actuales = Array.isArray(client.phones)
+        ? client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
+        : [];
+      const digitos = escrito.replace(/\D/g, '');
+      const local =
+        digitos.length === 10 && digitos.startsWith('0') ? digitos : `0${tel.slice(3)}`;
+      const { error } = await supabase
+        .from('clients')
+        .update({ phones: Array.from(new Set([...actuales, local])) })
+        .eq('id', client.id);
+      if (error) throw error;
+      setTelRecienGuardados((prev) => [...prev, client.ruc]);
+      setTelInputs((prev) => ({ ...prev, [client.ruc]: '' }));
+      avisar(`Teléfono guardado para ${client.name}. NO se envió ningún mensaje.`);
+    } catch (e) {
+      avisar(`No se pudo guardar: ${mensajeDeError(e)}`);
+    } finally {
+      setGuardandoTel(null);
+    }
+  };
+
+  /** Carga rápida de números que sólo se guardan (no se encola nada). */
+  const guardarSoloTelefonosEnLote = async () => {
+    const lineas = cargaMasiva
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lineas.length) {
+      avisar('Pegá al menos una línea con RUC/nombre y teléfono.');
+      return;
+    }
+    setCargandoMasivo(true);
+    try {
+      let guardados = 0;
+      const noEncontrados: string[] = [];
+      for (const linea of lineas) {
+        const nums = (linea.match(/\d[\d\s-]{6,}/g) || []).map((n) => n.replace(/\D/g, ''));
+        const rucCandidato = nums.find((n) => n.length === 13) || '';
+        const telCrudo =
+          [...nums].reverse().find((n) => n.length >= 9 && n.length <= 11) || '';
+        const tel = normalizarTelEcuador(telCrudo);
+        if (!tel) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        const nombreBuscado = normalizarTexto(linea.replace(/[\d;,\t|]/g, ' '));
+        const palabras = nombreBuscado.split(' ').filter((w) => w.length > 2);
+        const fila = clientesSinTelefono.find((f) => {
+          if (rucCandidato && f.client.ruc === rucCandidato) return true;
+          const nombre = normalizarTexto(String(f.client.name || f.client.tradeName || ''));
+          return palabras.length > 0 && palabras.every((w) => nombre.includes(w));
+        });
+        if (!fila) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        const actuales = Array.isArray(fila.client.phones)
+          ? fila.client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
+          : [];
+        const local =
+          telCrudo.length === 10 && telCrudo.startsWith('0') ? telCrudo : `0${tel.slice(3)}`;
+        const { error } = await supabase
+          .from('clients')
+          .update({ phones: Array.from(new Set([...actuales, local])) })
+          .eq('id', fila.client.id);
+        if (error) {
+          noEncontrados.push(linea);
+          continue;
+        }
+        guardados++;
+        setTelRecienGuardados((prev) => [...prev, fila.client.ruc]);
+      }
+      avisar(
+        `Guardados ${guardados} teléfonos. NO se envió nada.` +
+          (noEncontrados.length
+            ? ` No pude con: ${noEncontrados.slice(0, 3).join(' | ')}`
+            : ''),
+      );
+      setCargaMasiva('');
+    } catch (e) {
+      avisar(`No se pudo guardar: ${mensajeDeError(e)}`);
+    } finally {
+      setCargandoMasivo(false);
+    }
+  };
+
   const limpiarFiltros = () => {
     setFiltroCanal('todos');
     setFiltroEstado('todos');
@@ -872,6 +1010,17 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
         >
           <MessageCircle className="h-3.5 w-3.5" />
           Falta teléfono{faltanTelefono.length > 0 ? ` (${faltanTelefono.length})` : ''}
+        </button>
+        <button
+          onClick={() => setTab('solo-telefono')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+            tab === 'solo-telefono'
+              ? 'bg-sky-400 text-slate-950'
+              : 'border border-sky-500/30 bg-sky-500/10 text-sky-200 hover:bg-sky-500/15'
+          }`}
+        >
+          <Phone className="h-3.5 w-3.5" />
+          Solo teléfono{clientesSinTelefono.length > 0 ? ` (${clientesSinTelefono.length})` : ''}
         </button>
       </div>
 
@@ -1424,6 +1573,105 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
                         >
                           <Send className="h-3.5 w-3.5" />
                           {guardandoTel === f.client.ruc ? 'Guardando…' : 'Guardar y enviar'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─────────────────── SOLO TELÉFONO (no envía nada) ─────────────────── */}
+      {tab === 'solo-telefono' && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-4 text-xs text-sky-100">
+            Clientes <strong>sin teléfono en la ficha</strong> —incluye semestrales, anuales, PDFs
+            viejos y negocios cerrados—. Acá sólo se <strong>guarda el número</strong>: no se encola
+            ni se envía nada. Cuando quieras avisar algo, usá WhatsApp → «Avisos del período».
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-white">Carga rápida (sólo guardar)</div>
+                <p className="mt-1 max-w-xl text-xs text-slate-400">
+                  Pegá una línea por cliente con{' '}
+                  <span className="font-mono text-slate-200">RUC; teléfono</span> o{' '}
+                  <span className="font-mono text-slate-200">NOMBRE; teléfono</span>. Se guardan en la
+                  ficha y no se envía ningún mensaje.
+                </p>
+              </div>
+              <button
+                onClick={() => void guardarSoloTelefonosEnLote()}
+                disabled={cargandoMasivo || !cargaMasiva.trim()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                {cargandoMasivo ? 'Guardando…' : 'Guardar teléfonos (sin enviar)'}
+              </button>
+            </div>
+            <textarea
+              value={cargaMasiva}
+              onChange={(e) => setCargaMasiva(e.target.value)}
+              rows={4}
+              placeholder={'0705397206001; 0987654321\nRAMON PACHECO; 0987654321'}
+              className="mt-3 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-sky-400/40 focus:outline-none"
+            />
+          </div>
+
+          {clientesSinTelefono.length === 0 ? (
+            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 text-xs text-emerald-200">
+              Todos los clientes activos ya tienen teléfono cargado.
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-white/5 text-[10px] uppercase tracking-wide text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2">Cliente</th>
+                    <th className="px-3 py-2">RUC</th>
+                    <th className="px-3 py-2">Última declaración</th>
+                    <th className="px-3 py-2">Teléfono</th>
+                    <th className="px-3 py-2 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clientesSinTelefono.map((f) => (
+                    <tr key={f.client.ruc} className="border-t border-white/5">
+                      <td className="px-3 py-2 text-slate-200">{f.client.name}</td>
+                      <td className="px-3 py-2 font-mono text-[10px] text-slate-400">
+                        {f.client.ruc}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[10px] text-slate-400">
+                        {f.ultimoPeriodo
+                          ? `${f.ultimoTipo} ${f.ultimoPeriodo}`
+                          : 'sin declaraciones'}
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          value={telInputs[f.client.ruc] || ''}
+                          onChange={(e) =>
+                            setTelInputs((prev) => ({
+                              ...prev,
+                              [f.client.ruc]: e.target.value,
+                            }))
+                          }
+                          placeholder="09XXXXXXXX"
+                          className="w-32 rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 font-mono text-[11px] text-white placeholder:text-slate-500 focus:border-sky-400/40 focus:outline-none"
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          onClick={() =>
+                            void guardarSoloTelefono(f.client, telInputs[f.client.ruc] || '')
+                          }
+                          disabled={guardandoTel === f.client.ruc}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                        >
+                          {guardandoTel === f.client.ruc ? 'Guardando…' : 'Guardar'}
                         </button>
                       </td>
                     </tr>
