@@ -90,19 +90,36 @@ const PAGINA = `<!doctype html>
   const img = document.getElementById('qr');
   const estadoEl = document.getElementById('estado');
   let ultimoAviso = '';
+  let estadoActual = 'esperando';
+  let vinculado = false;
+  const marco = document.getElementById('marco');
   setInterval(() => {
     fetch('/estado').then(r => r.json()).then(j => {
+      estadoActual = j.estado;
       if (j.mensaje !== ultimoAviso) {
         ultimoAviso = j.mensaje;
         estadoEl.textContent = j.mensaje;
         estadoEl.className = j.estado === 'vinculado' ? 'ok' : (j.estado === 'error' ? 'err' : 'espera');
       }
+      if (j.estado === 'vinculado') {
+        vinculado = true;
+        img.style.display = 'none';
+        marco.style.padding = '0';
+        marco.style.background = 'transparent';
+        marco.style.boxShadow = 'none';
+      }
     }).catch(() => {
-      estadoEl.textContent = 'El servidor local se cerró. Revisá la ventana negra.';
-      estadoEl.className = 'err';
+      if (estadoActual === 'vinculado' || vinculado) {
+        estadoEl.textContent = '✅ Vinculado. El bot ya está corriendo: podés cerrar esta ventana.';
+        estadoEl.className = 'ok';
+      } else {
+        estadoEl.textContent = 'El servidor local se cerró. Revisá la ventana negra.';
+        estadoEl.className = 'err';
+      }
     });
   }, 1500);
   setInterval(() => {
+    if (vinculado) return;
     fetch('/qr.png', { cache: 'no-store' }).then(r => {
       if (r.ok) return r.blob();
       return null;
@@ -193,14 +210,13 @@ async function iniciar() {
         console.log('⚠️ No se pudo hacer la prueba de entrega:', entrega);
       }
       setTimeout(() => {
-        try {
-          servidor.close();
-        } catch {
-          /* ya cerrado */
-        }
+        // Se arranca el bot, pero la página sigue viva un rato para que se vea
+        // el "Vinculado" (no se cierra de golpe: antes el navegador mostraba
+        // "servidor local cerrado" y asustaba).
         arrancarBot();
-        process.exit(0);
-      }, 5000);
+        console.log('🚀 Bot arrancado. La página queda mostrando el resultado 90s; podés cerrarla.');
+      }, 3000);
+      setTimeout(() => process.exit(0), 90_000);
     }
     if (u.connection === 'close') {
       const code =
