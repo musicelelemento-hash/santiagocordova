@@ -55,7 +55,7 @@ export const TaxCertificateGeneratorModal: React.FC<TaxCertificateGeneratorModal
             </head>
             <body>
                 <div class="header">
-                    <div class="firm-name">SOLUCIONES CONTABLES & TRIBUTARIAS PRO</div>
+                    <div class="firm-name">SC TRIBUTARIO</div>
                     <div class="firm-sub">Santiago Córdova — Contador Público & Asesoría Fiscal</div>
                     <div class="firm-sub">RUC: 0705787745001 • Pasaje, El Oro, Ecuador</div>
                 </div>
@@ -63,7 +63,7 @@ export const TaxCertificateGeneratorModal: React.FC<TaxCertificateGeneratorModal
                 <div class="cert-title">CERTIFICADO DE PAZ Y SALVO CONTABLE</div>
 
                 <div class="content">
-                    El suscrito Contador Público de <strong>SOLUCIONES CONTABLES PRO</strong>, a petición de parte interesada, por medio de la presente:
+                    El suscrito Contador Público de <strong>SC TRIBUTARIO</strong>, a petición de parte interesada, por medio de la presente:
                     <br/><br/>
                     <strong>CERTIFICA QUE:</strong>
                     <br/><br/>

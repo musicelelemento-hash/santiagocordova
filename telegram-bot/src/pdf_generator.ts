@@ -100,7 +100,7 @@ export async function generateRidePdfBuffer(
     .totales-table td { padding: 5px 10px; font-size: 9px; font-weight: 600; border-bottom: 1px dashed #cbd5e1; }
     .totales-table tr.total-row td { font-size: 11px; font-weight: 900; color: #ffffff !important; background-color: #0f172a !important; border: 1.5px solid #0f172a !important; }
     
-    /* Encabezado Editorial Tecnológico - Soluciones Tributarias PRO */
+    /* Encabezado Editorial Tecnológico - SC TRIBUTARIO */
     .ride-editorial-header {
       background: linear-gradient(135deg, #ffffff 0%, #f8fafc 55%, #f0fdf9 100%) !important;
       border: 1px solid #cbd5e1;
@@ -205,7 +205,7 @@ export async function generateRidePdfBuffer(
       <div class="ride-brand-group">
         <div class="ride-brand-badge">ST<span style="color: #00a896;">+</span></div>
         <div>
-          <div class="ride-brand-title">SOLUCIONES TRIBUTARIAS <span class="ride-pro-pill">PRO</span></div>
+          <div class="ride-brand-title">SC TRIBUTARIO</div>
           <div class="ride-brand-sub">SISTEMA INTEGRAL DE GESTIÓN TRIBUTARIA & FACTURACIÓN ELECTRÓNICA · SRI ECUADOR</div>
         </div>
       </div>
@@ -221,7 +221,7 @@ export async function generateRidePdfBuffer(
       <div class="emisor-box">
         ${logoHtml}
         <div class="emisor-razon">${emisor.emisorRazonSocial}</div>
-        ${(emisor.emisorNombreComercial && emisor.emisorNombreComercial.trim().toUpperCase() !== emisor.emisorRazonSocial?.trim().toUpperCase() && emisor.emisorNombreComercial !== 'SOLUCIONES TRIBUTARIAS') ? `<div style="color: #475569; font-weight: 700; font-size: 10px; text-transform: uppercase; margin-bottom: 4px;">${emisor.emisorNombreComercial}</div>` : ''}
+        ${(emisor.emisorNombreComercial && emisor.emisorNombreComercial.trim().toUpperCase() !== emisor.emisorRazonSocial?.trim().toUpperCase() && emisor.emisorNombreComercial !== 'SC TRIBUTARIO') ? `<div style="color: #475569; font-weight: 700; font-size: 10px; text-transform: uppercase; margin-bottom: 4px;">${emisor.emisorNombreComercial}</div>` : ''}
         <div><strong>RUC:</strong> <span style="font-family: monospace;">${emisor.emisorRuc}</span></div>
         <div><strong>Matriz:</strong> ${emisor.emisorDirMatriz}</div>
         ${regimeLabel}

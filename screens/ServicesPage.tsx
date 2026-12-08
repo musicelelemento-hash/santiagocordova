@@ -399,7 +399,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({ onAdminAccess, onSub
                         </div>
                         <div>
                             <span className={`text-sm font-bold tracking-tight leading-none block font-display ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>SANTIAGO CÓRDOVA</span>
-                            <span className="text-[10px] font-bold text-[#00A896] tracking-[0.2em] uppercase leading-none mt-1 block font-mono">Soluciones Tributarias PRO</span>
+                            <span className="text-[10px] font-bold text-[#00A896] tracking-[0.2em] uppercase leading-none mt-1 block font-mono">SC TRIBUTARIO</span>
                         </div>
                     </button>
 
@@ -470,7 +470,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({ onAdminAccess, onSub
             }`}>
                 <div className="relative z-10 max-w-4xl mx-auto space-y-4">
                     <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#00A896]/10 border border-[#00A896]/30 text-[#00A896] text-xs font-bold uppercase tracking-widest mb-2 font-mono">
-                        <LucideIcons.Globe size={14} /> CATÁLOGO DE SOLUCIONES TRIBUTARIAS 2026
+                        <LucideIcons.Globe size={14} /> CATÁLOGO DE SERVICIOS TRIBUTARIOS 2026
                     </div>
                     <h1 className={`text-4xl sm:text-6xl md:text-7xl font-display font-black tracking-tight leading-tight uppercase ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                         SERVICIOS & <br /> <span className="text-[#00A896]">FIRMA ELECTRÓNICA.</span>

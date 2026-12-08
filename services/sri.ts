@@ -624,7 +624,7 @@ export const generateDeclarationWhatsAppMessage = (
         obligationLabel = `Declaración de ${type}`;
     }
 
-    let msg = `¡Hola ${name}! 👋 ${greeting}. Le saluda Santiago Córdova (Soluciones Contables).\n\n` +
+    let msg = `¡Hola ${name}! 👋 ${greeting}. Le saluda Santiago Córdova (SC TRIBUTARIO).\n\n` +
               `Le informo que su **${obligationLabel}** correspondiente al ciclo fiscal **${formattedPeriod}** ya fue procesada y presentada con éxito ante el Servicio de Rentas Internas (SRI). Adjunto su comprobante oficial.\n\n`;
     
     if (isPaid) {

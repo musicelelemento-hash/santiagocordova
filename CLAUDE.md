@@ -1,4 +1,4 @@
-# Soluciones Contables Pro — santiagocordova-main
+# SC TRIBUTARIO — santiagocordova-main
 
 @.agents/AGENTS.md
 

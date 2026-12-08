@@ -40,7 +40,7 @@ interface CobranzaScreenProps {
 const defaultBusinessProfile: BusinessProfile = {
     ruc: '0705787745001',
     businessName: 'CORDOVA RAMIREZ ROBERTO SANTIAGO',
-    tradeName: 'Soluciones Tributarias',
+    tradeName: 'SC TRIBUTARIO',
     address: 'Colon y Sucre / Pasaje - El Oro',
     phone: '+593 978 980 722',
     email: 'info@santiagocordova.com',
@@ -186,7 +186,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
         // 2. Obtener configuraciones del emisor y API
         const emisorRuc = localStorage.getItem('sc_emisor_ruc') || '0705787745001';
         const emisorRazonSocial = localStorage.getItem('sc_emisor_razon') || 'CORDOVA RAMIREZ ROBERTO SANTIAGO';
-        const emisorNombreComercial = localStorage.getItem('sc_emisor_comercial') || 'SOLUCIONES CONTABLES PRO';
+        const emisorNombreComercial = localStorage.getItem('sc_emisor_comercial') || 'SC TRIBUTARIO';
         const emisorDirMatriz = localStorage.getItem('sc_emisor_dir') || 'Colon y Sucre / Pasaje - El Oro';
         const emisorEstab = localStorage.getItem('sc_emisor_estab') || '001';
         const emisorPtoEmi = localStorage.getItem('sc_emisor_pto') || '001';
@@ -1551,7 +1551,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
             `• *${p.label}*: $${p.amount.toFixed(2)} USD (${p.status === 'due_declared' ? 'Declaración SRI Realizada' : 'Pendiente SRI'})`
         ).join('\n');
 
-        return `Estimado(a) *${profile.client.name}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de honorarios contables por un valor total de *$${profile.totalDebt.toFixed(2)} USD* correspondiente a las siguientes obligaciones:\n\n${periodsBreakdown}\n\n🏦 *Datos para transferencia bancaria:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante por este medio para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias por su confianza!`;
+        return `Estimado(a) *${profile.client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de honorarios contables por un valor total de *$${profile.totalDebt.toFixed(2)} USD* correspondiente a las siguientes obligaciones:\n\n${periodsBreakdown}\n\n🏦 *Datos para transferencia bancaria:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante por este medio para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias por su confianza!`;
     };
 
     const handleLiquidateClientDebt = (profile: any) => {
@@ -2120,7 +2120,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
     const handleSendDeclaredWhatsAppCobro = (client: Client, declarations: any[]) => {
         const periodsList = declarations.map(d => `• *${formatPeriodForDisplay(d.period)}*: $${d.amount.toFixed(2)} USD (Presentada SRI)`).join('\n');
         const clientTotal = declarations.reduce((sum, d) => sum + d.amount, 0);
-        const text = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe confirmamos que su(s) declaración(es) tributaria(s) ya fueron *presentadas con éxito ante el SRI*:\n\n${periodsList}\n\nTotal honorarios profesionales pendientes: *$${clientTotal.toFixed(2)} USD*.\n\n🏦 *Datos para transferencia bancaria:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor envíenos su comprobante de pago por este medio para emitirle su respectiva factura electrónica autorizada. ¡Muchas gracias por su puntualidad!`;
+        const text = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe confirmamos que su(s) declaración(es) tributaria(s) ya fueron *presentadas con éxito ante el SRI*:\n\n${periodsList}\n\nTotal honorarios profesionales pendientes: *$${clientTotal.toFixed(2)} USD*.\n\n🏦 *Datos para transferencia bancaria:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor envíenos su comprobante de pago por este medio para emitirle su respectiva factura electrónica autorizada. ¡Muchas gracias por su puntualidad!`;
         
         const rawPhone = (client.phones && client.phones[0]) || '';
         let cleanPhone = rawPhone.replace(/\D/g, '');
@@ -3262,7 +3262,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                                                                     e.stopPropagation();
                                                                     const rawPhone = item.phones[0].replace(/\D/g, '');
                                                                     const fullPhone = rawPhone.startsWith('593') ? rawPhone : ('593' + rawPhone.replace(/^0/, ''));
-                                                                    const msg = `Estimado(a) *${item.clientName}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(item.period)}* por un valor de *$${item.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
+                                                                    const msg = `Estimado(a) *${item.clientName}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(item.period)}* por un valor de *$${item.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
                                                                     window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                                                 }}
                                                                 className="p-2.5 bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white rounded-xl transition-all border border-[#00A896]/30 cursor-pointer shadow-sm"
@@ -3498,7 +3498,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                                                             onClick={() => {
                                                                 const rawPhone = client.phones![0].replace(/\D/g, '');
                                                                 const fullPhone = rawPhone.startsWith('593') ? rawPhone : ('593' + rawPhone.replace(/^0/, ''));
-                                                                const msg = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de honorarios contables por un valor total de *$${totalUnpaidDebt.toFixed(2)} USD* correspondiente a sus declaraciones tributarias.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
+                                                                const msg = `Estimado(a) *${client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de honorarios contables por un valor total de *$${totalUnpaidDebt.toFixed(2)} USD* correspondiente a sus declaraciones tributarias.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
                                                                 window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                                             }}
                                                             className="p-2 rounded-xl bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white border border-[#00A896]/30 transition-all cursor-pointer shadow-sm active:scale-95"
@@ -3604,7 +3604,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                                                                             e.stopPropagation();
                                                                             const rawPhone = item.phones[0].replace(/\D/g, '');
                                                                             const fullPhone = rawPhone.startsWith('593') ? rawPhone : ('593' + rawPhone.replace(/^0/, ''));
-                                                                            const msg = `Estimado(a) *${item.clientName}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(item.period)}* por un valor de *$${item.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
+                                                                            const msg = `Estimado(a) *${item.clientName}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(item.period)}* por un valor de *$${item.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
                                                                             window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                                                         }}
                                                                         className="p-1.5 bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white rounded-xl transition-all border border-[#00A896]/30 cursor-pointer shadow-sm"
@@ -3817,7 +3817,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                                     onClick={() => {
                                         const rawPhone = selectedCellAction.client.phones![0].replace(/\D/g, '');
                                         const fullPhone = rawPhone.startsWith('593') ? rawPhone : ('593' + rawPhone.replace(/^0/, ''));
-                                        const msg = `Estimado(a) *${selectedCellAction.client.name}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(selectedCellAction.period)}* por un valor de *$${selectedCellAction.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
+                                        const msg = `Estimado(a) *${selectedCellAction.client.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que sus honorarios contables del período *${formatPeriodForDisplay(selectedCellAction.period)}* por un valor de *$${selectedCellAction.amount.toFixed(2)} USD* se encuentran pendientes de cancelación.\n\n🏦 *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nPor favor remítanos su comprobante para emitir su respectiva factura electrónica autorizada por el SRI. ¡Muchas gracias!`;
                                         window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                     }}
                                     className="py-3 px-4 rounded-xl bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white border border-[#00A896]/30 text-xs font-bold uppercase transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm active:scale-95"

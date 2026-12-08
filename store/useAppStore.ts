@@ -345,7 +345,7 @@ interface AppState {
 const defaultBusinessProfile: BusinessProfile = {
   ruc: '0700000000001',
   businessName: 'Santiago Cordova',
-  tradeName: 'Soluciones Tributarias Estratégicas',
+  tradeName: 'SC TRIBUTARIO',
   address: 'Colon y Sucre / Pasaje - El Oro',
   phone: '+593 978 980 722',
   email: 'info@santiagocordova.com',
@@ -363,7 +363,7 @@ const defaultReminderConfig: ReminderConfig = {
   daysBefore: 3,
   onDueDate: true,
   overdueInterval: 7,
-  template: `Estimado/a {clientName}, le recordamos amablemente que su declaración de {period} por un valor de {amount} vence el {dueDate}. Saludos, Soluciones Contables Pro`,
+  template: `Estimado/a {clientName}, le recordamos amablemente que su declaración de {period} por un valor de {amount} vence el {dueDate}. Saludos, SC TRIBUTARIO`,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({

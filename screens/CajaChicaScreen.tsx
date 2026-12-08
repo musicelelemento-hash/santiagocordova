@@ -229,7 +229,7 @@ export const CajaChicaScreen: React.FC<CajaChicaScreenProps> = ({ navigate }) =>
             </head>
             <body>
                 <div class="header">
-                    <div class="title">SOLUCIONES CONTABLES — CAJA CHICA</div>
+                    <div class="title">SC TRIBUTARIO — CAJA CHICA</div>
                     <div class="subtitle">Reporte Diario de Arqueo y Movimientos de Oficina</div>
                     <div class="subtitle">Apertura: ${sesion.fechaApertura} ${sesion.fechaCierre ? '| Cierre: ' + sesion.fechaCierre : ''}</div>
                 </div>

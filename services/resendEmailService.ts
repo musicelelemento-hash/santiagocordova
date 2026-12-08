@@ -42,7 +42,7 @@ export async function sendResendEmail(options: SendResendEmailOptions): Promise<
             };
         }
 
-        const sender = from || 'Soluciones Contables Pro <facturacion@santiagocordova.com>';
+        const sender = from || 'SC TRIBUTARIO <facturacion@santiagocordova.com>';
 
         const response = await fetch('https://api.resend.com/emails', {
             method: 'POST',
@@ -162,7 +162,7 @@ export function generatePlanRenewalHtml(client: Client, plan: BillingPlan, daysR
 
       <div class="footer">
         <p class="footer-text">
-          <strong>Ing. Santiago Córdova</strong> · Soluciones Contables & Tributarias Pro<br>
+          <strong>Ing. Santiago Córdova</strong> · SC TRIBUTARIO<br>
           Pasaje, El Oro, Ecuador · Asesoría Tributaria & Facturación SRI Certificada<br>
           WhatsApp de Contacto Directo: +593 99 999 9999
         </p>

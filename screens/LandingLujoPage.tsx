@@ -114,7 +114,7 @@ const TESTIMONIALS = [
     role: 'Especialista Médica · Consulta Privada',
     city: 'PASAJE',
     quote:
-      'Como profesional independiente no tenía tiempo para llevar el control contable. Con Soluciones Tributarias PRO todo está al día y recuperaron mis retenciones a favor.',
+      'Como profesional independiente no tenía tiempo para llevar el control contable. Con SC TRIBUTARIO todo está al día y recuperaron mis retenciones a favor.',
   },
   {
     name: 'Roberto Aguilar',

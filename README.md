@@ -3,7 +3,7 @@
 <img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
 </div>
 
-# Soluciones Contables Pro - Sistema de Gestión
+# SC TRIBUTARIO - Sistema de Gestión
 
 Esta aplicación es una plataforma de gestión tributaria moderna construida con React, Vite y Tailwind CSS. Utiliza Google Gemini para inteligencia artificial y Google Apps Script (Sheets/Drive) como base de datos en la nube (Backend Serverless).
 

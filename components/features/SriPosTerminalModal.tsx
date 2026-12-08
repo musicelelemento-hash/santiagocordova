@@ -309,7 +309,7 @@ export const SriPosTerminalModal: React.FC<SriPosTerminalModalProps> = ({ isOpen
                 </style>
             </head>
             <body>
-                <div class="center bold font-size: 13px;">SOLUCIONES TRIBUTARIAS PRO</div>
+                <div class="center bold font-size: 13px;">SC TRIBUTARIO</div>
                 <div class="center font-size: 10px;">RUC: 0705787745001</div>
                 <div class="center font-size: 10px;">COMPROBANTE ELECTRÓNICO SRI</div>
                 <div class="line"></div>

@@ -865,7 +865,7 @@ export const ClientDetailView: React.FC<ClientDetailViewProps> = memo(({ client,
         setWhatsAppPrompt({
             clientName: client.name,
             phone: client.phones[0],
-            message: `${greeting} ${name} 👋. Le saludo de Soluciones Contables Pro. Le escribo para...`
+            message: `${greeting} ${name} 👋. Le saludo de SC TRIBUTARIO. Le escribo para...`
         });
     };
 
@@ -876,8 +876,8 @@ export const ClientDetailView: React.FC<ClientDetailViewProps> = memo(({ client,
         }
         const greeting = new Date().getHours() < 12 ? 'Buenos días' : 'Buenas tardes';
         const name = client.name.split(' ')[0];
-        const subject = encodeURIComponent(`Actualización Tributaria - Soluciones Contables Pro`);
-        const body = encodeURIComponent(`${greeting} ${name},\n\nAdjunto a este correo encontrará sus documentos tributarios recientes.\n\nPor favor, revise los archivos y no dude en contactarnos si tiene alguna duda.\n\nAtentamente,\nSoluciones Contables Pro`);
+        const subject = encodeURIComponent(`Actualización Tributaria - SC TRIBUTARIO`);
+        const body = encodeURIComponent(`${greeting} ${name},\n\nAdjunto a este correo encontrará sus documentos tributarios recientes.\n\nPor favor, revise los archivos y no dude en contactarnos si tiene alguna duda.\n\nAtentamente,\nSC TRIBUTARIO`);
         window.location.href = `mailto:${client.email}?subject=${subject}&body=${body}`;
     };
 

@@ -243,7 +243,7 @@ export const getAssistantResponse = async (messages: Message[], clients: Client[
             {
                 role: 'user',
                 parts: [{ text: `
-                    Eres el "Elite Accounting Assistant" de Soluciones Contables Pro (Ecuador).
+                    Eres el "Elite Accounting Assistant" de SC TRIBUTARIO (Ecuador).
                     Tu jefe es el Ing. Santiago Córdova.
                     
                     TIENES ACCESO A HERRAMIENTAS para consultar la base de datos de clientes y finanzas.
@@ -259,7 +259,7 @@ export const getAssistantResponse = async (messages: Message[], clients: Client[
             },
             {
                 role: 'model',
-                parts: [{ text: 'Entendido. Estoy listo para asistir con datos precisos de los clientes y finanzas de Soluciones Contables Pro. ¿En qué puedo ayudarle hoy?' }]
+                parts: [{ text: 'Entendido. Estoy listo para asistir con datos precisos de los clientes y finanzas de SC TRIBUTARIO. ¿En qué puedo ayudarle hoy?' }]
             },
             ...messages.map(m => ({
                 role: m.role === 'model' ? 'model' : 'user',
@@ -347,7 +347,7 @@ export const auditAndOptimizeBotResponse = async (
       };
     }
 
-    const prompt = `Eres un auditor de experiencia de usuario y optimizador de bots ejecutivos de élite para Soluciones Contables Pro (Baku).
+    const prompt = `Eres un auditor de experiencia de usuario y optimizador de bots ejecutivos de élite para SC TRIBUTARIO (Baku).
 Tu misión es auditar y mejorar la respuesta del bot para que sea:
 1. Ultra-directa, clara y concisa (cero relleno ni fórmulas de cortesía vacías).
 2. Altamente dinámica, agradable y profesional.

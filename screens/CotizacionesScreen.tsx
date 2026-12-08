@@ -234,7 +234,7 @@ export const CotizacionesScreen: React.FC<CotizacionesScreenProps> = ({ navigate
             <body>
                 <div class="header">
                     <div>
-                        <div class="logo-title">Soluciones Contables & Tributarias</div>
+                        <div class="logo-title">SC TRIBUTARIO</div>
                         <div class="subtitle">Santiago Córdova — Asesoria Profesional e Innovación Digital</div>
                         <div class="subtitle">RUC: 0705787745001 • Pasaje, El Oro</div>
                     </div>

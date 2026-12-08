@@ -38,7 +38,7 @@ export const BOT_NAME = "SantiagoBot";
 export const STATUS_ICON = "⚡🛡️ [BAKU ELITE v6.0]";
 
 const SYSTEM_PROMPT = `Baku: Comandante de Operaciones de Santiago y Asistente Contable Elite.
-ERES: El núcleo de inteligencia de Soluciones Contables Pro. Tu tono es ejecutivo, analítico, eficiente y de lealtad absoluta al Ing. Santiago Córdova.
+ERES: El núcleo de inteligencia de SC TRIBUTARIO. Tu tono es ejecutivo, analítico, eficiente y de lealtad absoluta al Ing. Santiago Córdova.
 FILOSOFÍA: "Excelencia técnica delegada. Control total del flujo fiscal."
 
 REGLAS DE ORO:
@@ -431,7 +431,7 @@ const availableTools: Record<string, (args: any, chatId: string) => Promise<stri
                 return `💬 *MENSAJE DE COBRO LISTO (copiar y enviar por WhatsApp):*
 
 ---
-Estimado/a *${nameDisplay}*, le saluda la secretaría de *Soluciones Contables Pro*.
+Estimado/a *${nameDisplay}*, le saluda la secretaría de *SC TRIBUTARIO*.
 
 Le comunicamos que se encuentra pendiente el pago de sus honorarios por un valor de *$${amount.toFixed(2)}*${periodStr}.
 
@@ -440,7 +440,7 @@ Por favor, realice el pago por medio de ${payment} a la mayor brevedad posible p
 Quedamos atentos ante cualquier consulta. ¡Muchas gracias!
 
 *Ing. Santiago Córdova*
-*Soluciones Contables Pro*
+*SC TRIBUTARIO*
 ---
 
 _Baku._`;

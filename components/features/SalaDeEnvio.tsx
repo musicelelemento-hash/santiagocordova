@@ -106,7 +106,7 @@ export function armarMensaje(
         if (!pagado && honorario > 0) {
             m += `\n\nLos honorarios de este trámite son $${honorario.toFixed(2)}.`;
         }
-        return m + '\n\nSaludos, Soluciones Contables Pro.';
+        return m + '\n\nSaludos, SC TRIBUTARIO.';
     }
 
     // Ya recibió el comprobante y todavía debe.
@@ -114,14 +114,14 @@ export function armarMensaje(
         let m = `${saludo} ${nombre}. Le recuerdo que quedan pendientes los honorarios ` +
                 `de su declaración de ${obType} (${cuando}), por $${honorario.toFixed(2)}.`;
         if (link) m += `\n\nSu comprobante sigue disponible acá:\n${link}`;
-        return m + '\n\nQuedo atento. Saludos, Soluciones Contables Pro.';
+        return m + '\n\nQuedo atento. Saludos, SC TRIBUTARIO.';
     }
 
     // Ya se le insistió. Se nota, y se evita repetir la misma frase.
     let m = `${saludo} ${nombre}. Le escribo para dar seguimiento al saldo de ` +
             `$${honorario.toFixed(2)} por su declaración de ${obType} (${cuando}).`;
     if (link) m += `\n\nComprobante:\n${link}`;
-    return m + '\n\nGracias por su colaboración. Soluciones Contables Pro.';
+    return m + '\n\nGracias por su colaboración. SC TRIBUTARIO.';
 }
 
 export const SalaDeEnvio: React.FC<Props> = ({ clients, period, obType, onClose }) => {

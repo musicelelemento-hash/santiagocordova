@@ -2115,7 +2115,7 @@ export async function prepareProofEmailForClient(
         }
 
         const subject = `Comprobante de declaración ${type || ''} - Periodo ${period} - ${client.name}`.replace(/\s+/g, ' ').trim();
-        const body = `Estimado/a ${client.name},\n\nAdjunto el comprobante oficial de su declaración${type ? ' de ' + type : ''} correspondiente al período ${period}, presentada ante el SRI.\n\nSaludos cordiales,\nSoluciones Contables Pro`;
+        const body = `Estimado/a ${client.name},\n\nAdjunto el comprobante oficial de su declaración${type ? ' de ' + type : ''} correspondiente al período ${period}, presentada ante el SRI.\n\nSaludos cordiales,\nSC TRIBUTARIO`;
 
         return {
             to: client.email,

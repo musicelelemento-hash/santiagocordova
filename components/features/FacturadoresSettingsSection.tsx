@@ -186,13 +186,13 @@ export const FacturadoresSettingsSection: React.FC<FacturadoresSettingsSectionPr
                 apiKey: apiKey.trim(),
                 from: settings.resendSenderEmail || 'facturacion@santiagocordova.com',
                 to: recipient,
-                subject: '⚡ Prueba de Conexión Exitosa - Soluciones Contables Pro',
+                subject: '⚡ Prueba de Conexión Exitosa - SC TRIBUTARIO',
                 html: `
                     <div style="font-family: sans-serif; background: #020617; color: #fff; padding: 32px; border-radius: 20px; border: 1px solid rgba(201,169,110,0.3); max-width: 500px; margin: 0 auto;">
                         <span style="background: rgba(201,169,110,0.2); color: #C9A96E; font-size: 11px; font-weight: bold; padding: 4px 12px; border-radius: 50px; text-transform: uppercase;">Resend Conectado</span>
                         <h2 style="color: #ffffff; margin-top: 16px;">¡Conexión Exitosa con Resend!</h2>
                         <p style="color: #94a3b8; font-size: 13px; line-height: 1.6;">
-                            Tu clave de API está operando correctamente desde <strong>Soluciones Contables Pro</strong>. Ya puedes enviar avisos de caducidad, comprobantes agotados y credenciales a tus clientes en tiempo real.
+                            Tu clave de API está operando correctamente desde <strong>SC TRIBUTARIO</strong>. Ya puedes enviar avisos de caducidad, comprobantes agotados y credenciales a tus clientes en tiempo real.
                         </p>
                         <div style="background: rgba(255,255,255,0.05); padding: 12px 16px; border-radius: 12px; font-size: 12px; color: #38bdf8; margin-top: 16px;">
                             Fecha de prueba: ${new Date().toLocaleString('es-EC')}

@@ -18,7 +18,7 @@ import { sendEmailWithAttachment } from './gmail';
 
 const GMAIL_CHAT = String(process.env.EMAIL_CHAT_ID || '').trim();
 const RESEND_KEY = String(process.env.RESEND_API_KEY || '').trim();
-const RESEND_FROM = String(process.env.RESEND_FROM || 'Soluciones Contables Pro <facturacion@santiagocordova.com>').trim();
+const RESEND_FROM = String(process.env.RESEND_FROM || 'SC TRIBUTARIO <facturacion@santiagocordova.com>').trim();
 const RESEND_REPLY_TO = String(process.env.RESEND_REPLY_TO || 'santiagocordova@gmail.com').trim();
 // Mientras el dominio no esté verificado, Resend acepta este remitente de prueba.
 const RESEND_FROM_FALLBACK = String(process.env.RESEND_FROM_FALLBACK || '').trim();

@@ -41,8 +41,8 @@ async function deudores(): Promise<{ conEmail: Deudor[]; sinEmail: Deudor[] }> {
 }
 
 async function mandarCorreoDeCobro(chatId: string, d: Deudor): Promise<void> {
-    const subject = 'Recordatorio de Honorarios Pendientes - Soluciones Contables Pro';
-    const body = `Estimado/a ${d.name},\n\nEspero que se encuentre excelente.\n\nEl presente correo es un recordatorio cordial de que mantiene un saldo pendiente por servicios contables y declaraciones SRI por el valor de ${usd(d.clientDebt)}.\n\nPor favor, realizar el pago a la brevedad posible para mantener sus obligaciones fiscales al día y evitar recargos o multas del SRI.\n\nAtentamente,\nSoluciones Contables Pro`;
+    const subject = 'Recordatorio de Honorarios Pendientes - SC TRIBUTARIO';
+    const body = `Estimado/a ${d.name},\n\nEspero que se encuentre excelente.\n\nEl presente correo es un recordatorio cordial de que mantiene un saldo pendiente por servicios contables y declaraciones SRI por el valor de ${usd(d.clientDebt)}.\n\nPor favor, realizar el pago a la brevedad posible para mantener sus obligaciones fiscales al día y evitar recargos o multas del SRI.\n\nAtentamente,\nSC TRIBUTARIO`;
     await sendEmail(chatId, d.email, subject, body);
     enviados.set(d.ruc, Date.now());
 }

@@ -8,7 +8,7 @@ export const Logo: React.FC<{ className?: string }> = ({ className }) => {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      aria-label="Soluciones Contables Pro Logo"
+      aria-label="SC TRIBUTARIO Logo"
     >
       <rect width="108" height="108" rx="24" fill="#00A896" />
       <g stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">

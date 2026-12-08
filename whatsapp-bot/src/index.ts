@@ -682,7 +682,7 @@ async function responderConIA(
 ): Promise<string> {
   const saludo = cliente?.name || nombreWhatsApp || '';
   const fallback =
-    `Hola${saludo ? ` ${saludo}` : ''}, gracias por escribir a Soluciones Contables Pro. ` +
+    `Hola${saludo ? ` ${saludo}` : ''}, gracias por escribir a SC TRIBUTARIO. ` +
     `Nuestro horario es de lunes a viernes de 08:30 a 17:30. En breve revisaremos tu mensaje.`;
 
   const systemPrompt = `Eres el asistente de WhatsApp de ${formatearCatalogoParaPrompt()}
@@ -715,7 +715,7 @@ ${resumirContextoCliente(cliente)}`;
             Authorization: `Bearer ${OPENROUTER_API_KEY}`,
             'Content-Type': 'application/json',
             'HTTP-Referer': 'https://santiagocordova.com',
-            'X-Title': 'Soluciones Contables Pro WhatsApp',
+            'X-Title': 'SC TRIBUTARIO WhatsApp',
           },
           body: JSON.stringify({
             model,
@@ -993,7 +993,7 @@ async function procesarColaWhatsApp(): Promise<void> {
           await enviarSeguro(sockActual, jid, {
             text:
               String(n.cuerpo || '').trim() ||
-              'Notificación de Soluciones Contables Pro.',
+              'Notificación de SC TRIBUTARIO.',
           });
         }
 
@@ -1154,7 +1154,7 @@ function plantillaDeclaracionPresentada(
     'Si necesitas una copia adicional o tienes alguna pregunta, respóndeme por este mismo chat.',
     '',
     'Saludos cordiales,',
-    'Soluciones Contables Pro',
+    'SC TRIBUTARIO',
   ].join('\n');
 }
 
@@ -1518,7 +1518,7 @@ async function procesarColaEmail(): Promise<void> {
               )
             : null;
         const from =
-          RESEND_FROM || 'Soluciones Contables Pro <facturacion@santiagocordova.com>';
+          RESEND_FROM || 'SC TRIBUTARIO <facturacion@santiagocordova.com>';
         const asunto = n.asunto || `Notificación · ${n.cliente_nombre || n.ruc}`;
         try {
           await enviarEmailResend(to, asunto, n.cuerpo || '', pdf, from);
@@ -1594,7 +1594,7 @@ async function iniciarWhatsApp(): Promise<void> {
     logger,
     auth: state,
     printQRInTerminal: false,
-    browser: ['Soluciones Contables Pro', 'Chrome', '126.0'],
+    browser: ['SC TRIBUTARIO', 'Chrome', '126.0'],
   });
   sockActual = sock;
   iniciandoSocket = false;
@@ -1700,7 +1700,7 @@ async function iniciarWhatsApp(): Promise<void> {
           if (texto) {
             await enviarSeguro(sock, jid, {
               text: [
-                '🛠️ *Asistente de Soluciones Contables Pro*',
+                '🛠️ *Asistente de SC TRIBUTARIO*',
                 '',
                 'Escribe *menu* para el menú de administración.',
                 'Comandos: *!buscar nombre o RUC*, *!cola*, *!bot off* / *!bot on*.',
@@ -1872,7 +1872,7 @@ async function iniciarWhatsApp(): Promise<void> {
           );
         } else {
           respuesta =
-            `¡Hola${nombreWA ? ` ${nombreWA}` : ''}! 👋 Soy el asistente de Soluciones Contables Pro. ` +
+            `¡Hola${nombreWA ? ` ${nombreWA}` : ''}! 👋 Soy el asistente de SC TRIBUTARIO. ` +
             'Te ayudo con declaraciones de IVA y renta, facturación electrónica, firmas y avisos de pago. ' +
             '¿En qué te puedo ayudar? Si ya eres cliente, dime tu nombre o RUC.';
         }

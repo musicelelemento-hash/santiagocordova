@@ -903,7 +903,7 @@ RUC: ${client.ruc}
 
         const monthTitle = formatPeriodMonth(period);
 
-        const message = `Estimado(a) *${client.tradeName || client.name}* 👋, le saludamos de Soluciones Contables Pro.\n\n` +
+        const message = `Estimado(a) *${client.tradeName || client.name}* 👋, le saludamos de SC TRIBUTARIO.\n\n` +
                         `Le presentamos el resumen de emisión de facturas electrónicas correspondiente al período *${monthTitle}*:\n\n` +
                         `📄 *Facturas Llenadas / Emitidas:* ${count} comprobante(s)\n` +
                         `💼 *Modalidad:* ${record.billingMode === 'monthly_combo_10' ? 'Combo Mensual (Declaración + Facturas)' : record.billingMode === 'pack_5' ? 'Paquete 5 Facturas' : 'Tarifa por Factura'}\n` +

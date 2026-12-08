@@ -184,7 +184,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   // Emisor Defaults (Ecuador Company Details)
   const [emisorRuc, setEmisorRuc] = useState(() => localStorage.getItem('sc_emisor_ruc') || '0705787745001');
   const [emisorRazonSocial, setEmisorRazonSocial] = useState(() => localStorage.getItem('sc_emisor_razon') || 'CORDOVA RAMIREZ ROBERTO SANTIAGO');
-  const [emisorNombreComercial, setEmisorNombreComercial] = useState(() => localStorage.getItem('sc_emisor_comercial') || 'SOLUCIONES TRIBUTARIAS');
+  const [emisorNombreComercial, setEmisorNombreComercial] = useState(() => localStorage.getItem('sc_emisor_comercial') || 'SC TRIBUTARIO');
   const [emisorDirMatriz, setEmisorDirMatriz] = useState(() => localStorage.getItem('sc_emisor_dir') || 'Colon y Sucre / Pasaje - El Oro');
   const [emisorEstab, setEmisorEstab] = useState(() => localStorage.getItem('sc_emisor_estab') || '001');
   const [emisorPtoEmi, setEmisorPtoEmi] = useState(() => localStorage.getItem('sc_emisor_pto') || '001');
@@ -2409,7 +2409,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
               {emisorRazonSocial || 'Emisor No Configurado'}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 font-medium tracking-wide">
-              RUC: <span className="font-mono text-slate-900 dark:text-white font-bold">{emisorRuc || '0705787745001'}</span> — <span className="text-[#2B6AFF] font-bold">{emisorNombreComercial || 'SOLUCIONES TRIBUTARIAS'}</span>
+              RUC: <span className="font-mono text-slate-900 dark:text-white font-bold">{emisorRuc || '0705787745001'}</span> — <span className="text-[#2B6AFF] font-bold">{emisorNombreComercial || 'SC TRIBUTARIO'}</span>
             </p>
           </div>
           

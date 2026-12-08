@@ -197,7 +197,7 @@ export const printSalesNote = (data: ReceiptData, businessProfile: BusinessProfi
     </head>
     <body>
         <div class="page-container">
-            <div class="watermark">SOLUCIONES CONTABLES</div>
+            <div class="watermark">SC TRIBUTARIO</div>
             
             <div class="header">
                 <div class="brand-section">

@@ -18,7 +18,7 @@ export const DigitalBusinessCardModal: React.FC<DigitalBusinessCardModalProps> =
     const profile = {
         name: 'Roberto Santiago Córdova Ramírez',
         title: 'Asesor Contable, Tributario & Soluciones Digitales',
-        firm: 'Soluciones Contables & Tributarias PRO',
+        firm: 'SC TRIBUTARIO',
         ruc: '0705787745001',
         phone: '0978980722',
         email: 'info@santiagocordova.com',

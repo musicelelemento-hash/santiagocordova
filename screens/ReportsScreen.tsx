@@ -459,7 +459,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ navigate }) => {
                                         {fullPhone && (
                                             <button
                                                 onClick={() => {
-                                                    const msg = `Estimado(a) *${debtor.name}*, le saluda Santiago Córdova - Soluciones Tributarias PRO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de *$${debtor.amount.toFixed(2)} USD* por concepto de servicios contables y declaraciones SRI.\n\n🏛️ *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nAgradecemos remitir su comprobante por este medio. ¡Muchas gracias!`;
+                                                    const msg = `Estimado(a) *${debtor.name}*, le saluda Santiago Córdova - SC TRIBUTARIO.\n\nLe recordamos cordialmente que mantiene un saldo pendiente de *$${debtor.amount.toFixed(2)} USD* por concepto de servicios contables y declaraciones SRI.\n\n🏛️ *Datos para transferencia:*\nBanco Pichincha - Cta Ahorros\nTitular: Roberto Santiago Córdova Ramírez\nRUC: 0705787745001\n\nAgradecemos remitir su comprobante por este medio. ¡Muchas gracias!`;
                                                     window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
                                                 }}
                                                 className="p-2 bg-tertiary/15 hover:bg-tertiary text-tertiary hover:text-white rounded-xl transition-all border border-tertiary/30 cursor-pointer shadow-sm"

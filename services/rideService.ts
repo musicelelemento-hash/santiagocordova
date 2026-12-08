@@ -151,7 +151,7 @@ export function generateRideParts(
 ) {
     const emisor = {
         razonSocial: cleanInvoiceText(emisorOverride?.razonSocial || localStorage.getItem('sc_emisor_razon') || 'CORDOVA RAMIREZ ROBERTO SANTIAGO'),
-        nombreComercial: cleanInvoiceText(emisorOverride?.nombreComercial || localStorage.getItem('sc_emisor_comercial') || 'Santiago Córdova · Asesoría & Soluciones Tributarias'),
+        nombreComercial: cleanInvoiceText(emisorOverride?.nombreComercial || localStorage.getItem('sc_emisor_comercial') || 'Santiago Córdova · SC TRIBUTARIO'),
         ruc: emisorOverride?.ruc || localStorage.getItem('sc_emisor_ruc') || '0705787745001',
         dirMatriz: emisorOverride?.dirMatriz || localStorage.getItem('sc_emisor_dir') || 'Colon y Sucre / Pasaje - El Oro',
         estab: emisorOverride?.estab || localStorage.getItem('sc_emisor_estab') || '001',

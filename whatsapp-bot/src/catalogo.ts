@@ -6,7 +6,7 @@ export interface ServicioCatalogo {
 }
 
 export const DATOS_ESTUDIO = {
-  nombreComercial: 'Soluciones Contables Pro — Santiago Córdova',
+  nombreComercial: 'SC TRIBUTARIO — Santiago Córdova',
   horario: 'Lunes a viernes de 08:30 a 17:30 (Ecuador)',
   ubicacion: 'Ecuador (atención presencial y 100% en línea a todo el país)',
   notaPersonal:

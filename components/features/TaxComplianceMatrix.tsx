@@ -649,7 +649,7 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
         }
         const emisorRuc = localStorage.getItem('sc_emisor_ruc') || '0705787745001';
         const emisorRazon = localStorage.getItem('sc_emisor_razon_social') || 'CORDOVA RAMIREZ ROBERTO SANTIAGO';
-        const emisorComercial = localStorage.getItem('sc_emisor_nombre_comercial') || 'SOLUCIONES CONTABLES PRO';
+        const emisorComercial = localStorage.getItem('sc_emisor_nombre_comercial') || 'SC TRIBUTARIO';
         const emisorDir = localStorage.getItem('sc_emisor_dir_matriz') || 'PASAJE, EL ORO';
 
         printWindow.document.write(`
@@ -832,16 +832,16 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
         if (currentCount === 0 || !decl?.isNotifiedWhatsApp) {
             // ETAPA 1: Notificación Inicial (Envío de Comprobante)
             const extraNote = isCourtesy ? ' (Modalidad Cortesía)' : isAdvance ? ' (Cubierto con su Pago Adelantado)' : '';
-            messageText = `${greeting} Estimado/a ${clientName}, le confirmo que su declaración de ${obType} correspondiente al período ${displayPeriod} ha sido realizada y procesada exitosamente en el SRI${extraNote}. Le adjunto el comprobante oficial. Saludos cordiales, Soluciones Contables Pro.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le confirmo que su declaración de ${obType} correspondiente al período ${displayPeriod} ha sido realizada y procesada exitosamente en el SRI${extraNote}. Le adjunto el comprobante oficial. Saludos cordiales, SC TRIBUTARIO.`;
         } else if (isCourtesy || isAdvance || isPaid) {
             // Reenvío de Comprobante (Sin mensajes de cobro indebidos)
-            messageText = `${greeting} Estimado/a ${clientName}, le comparto nuevamente el comprobante oficial de su declaración de ${obType} correspondiente al período ${displayPeriod}. Saludos cordiales, Soluciones Contables Pro.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le comparto nuevamente el comprobante oficial de su declaración de ${obType} correspondiente al período ${displayPeriod}. Saludos cordiales, SC TRIBUTARIO.`;
         } else if (currentCount === 1) {
             // ETAPA 2: Primer Recordatorio de Pago / Cobro
-            messageText = `${greeting} Estimado/a ${clientName}, le recordamos amablemente que mantenemos pendiente el pago de honorarios por su declaración de ${obType} (${displayPeriod}) por un valor de $${fee}. Quedamos atentos a su comprobante de transferencia. Saludos, Soluciones Contables Pro.`;
+            messageText = `${greeting} Estimado/a ${clientName}, le recordamos amablemente que mantenemos pendiente el pago de honorarios por su declaración de ${obType} (${displayPeriod}) por un valor de $${fee}. Quedamos atentos a su comprobante de transferencia. Saludos, SC TRIBUTARIO.`;
         } else {
             // ETAPA 3+: Seguimiento Insistente de Pago
-            messageText = `${greeting} Estimado/a ${clientName}, nos comunicamos para darle seguimiento al saldo pendiente de $${fee} por su declaración de ${obType} (${displayPeriod}). Le agradecemos enormemente su colaboración enviándonos el comprobante de transferencia a la brevedad posible. Saludos, Soluciones Contables Pro.`;
+            messageText = `${greeting} Estimado/a ${clientName}, nos comunicamos para darle seguimiento al saldo pendiente de $${fee} por su declaración de ${obType} (${displayPeriod}). Le agradecemos enormemente su colaboración enviándonos el comprobante de transferencia a la brevedad posible. Saludos, SC TRIBUTARIO.`;
         }
         
         let cleanPhone = phone.replace(/\D/g, '');
