@@ -16,7 +16,10 @@ import {
 import { supabase } from '../services/supabase';
 import {
   actualizarEstado,
+  crearNotificaciones,
+  honorariosDeCliente,
   Notificacion,
+  plantilla,
   telefonoDe,
 } from '../services/notifications';
 import type { Screen } from '../types';
@@ -228,11 +231,11 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   }, [enviosWhatsApp, filtroEstado]);
 
   /**
-   * Declaraciones ya presentadas (con PDF) del período más nuevo que todavía
-   * NO tienen aviso por WhatsApp. Explica el «solo veo 3»: sin teléfono no se
-   * crea fila, y sin fila no aparece en esta pantalla.
+   * Todos los declarados del período con su estado de aviso. Es la MISMA
+   * fuente que usa Notificaciones, así los menús muestran los mismos números y
+   * el resto de clientes no «desaparece» cuando todavía no se les encoló nada.
    */
-  const pendientesNotificar = useMemo(() => {
+  const avisosPeriodo = useMemo(() => {
     const periodos = new Set<string>();
     clients.forEach((c) =>
       (c.declarations || []).forEach((d) => {
@@ -240,33 +243,115 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         if (/^\d{4}-\d{2}$/.test(p)) periodos.add(p);
       }),
     );
-    const ultimo = Array.from(periodos).sort().reverse()[0] || '';
-    if (!ultimo) return { periodo: '', total: 0, conTel: 0, sinTel: 0 };
-    const avisados = new Set(
-      notificaciones
-        .filter((n) => n.tipo === 'declaracion' && n.canal === 'whatsapp')
-        .map((n) => `${n.ruc}|${String(n.periodo || '').split(':')[0].trim()}`),
-    );
-    let total = 0;
-    let conTel = 0;
-    let sinTel = 0;
-    clients.forEach((c) => {
-      const decl = (c.declarations || []).find((d) => {
-        const p = String(d.period || '').split(':')[0].trim();
-        if (p !== ultimo) return false;
-        const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
-        if (tipo !== 'IVA') return false;
-        const contenido = String(d.proof_file?.content || '');
-        return Boolean(d.proof_file?.url) || contenido.length > 200;
+    const periodo = Array.from(periodos).sort().reverse()[0] || '';
+    const notifPorClave = new Map<string, Notificacion>();
+    notificaciones
+      .filter((n) => n.canal === 'whatsapp' && n.tipo === 'declaracion')
+      .forEach((n) =>
+        notifPorClave.set(
+          `${n.ruc}|${String(n.periodo || '').split(':')[0].trim()}`,
+          n,
+        ),
+      );
+    type Fila = {
+      client: Client;
+      ruc: string;
+      nombre: string;
+      tel: string;
+      periodo: string;
+      pdf: string;
+      estado: 'entregada' | 'enviada' | 'en_cola' | 'por_aprobar' | 'sin_aviso';
+    };
+    const filas: Fila[] = [];
+    if (periodo) {
+      clients.forEach((c) => {
+        const decl = (c.declarations || []).find((d) => {
+          const p = String(d.period || '').split(':')[0].trim();
+          const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+          return p === periodo && tipo === 'IVA';
+        });
+        if (!decl) return;
+        const contenido = String(decl.proof_file?.content || '');
+        const pdf = decl.proof_file?.url
+          ? String(decl.proof_file.url)
+          : contenido.length > 200 && /^data:/i.test(contenido)
+            ? contenido
+            : '';
+        const notif = notifPorClave.get(`${c.ruc}|${periodo}`);
+        const entregada = Boolean(
+          notif?.metadata &&
+            typeof notif.metadata === 'object' &&
+            (notif.metadata as Record<string, unknown>).entregadoEn,
+        );
+        const estado = entregada
+          ? 'entregada'
+          : !notif
+            ? 'sin_aviso'
+            : notif.estado === 'enviado'
+              ? 'enviada'
+              : notif.estado === 'pendiente'
+                ? 'en_cola'
+                : notif.estado === 'fallido'
+                  ? 'sin_aviso'
+                  : 'por_aprobar';
+        filas.push({
+          client: c,
+          ruc: String(c.ruc || ''),
+          nombre: c.tradeName || c.name || String(c.ruc || ''),
+          tel: telefonoDe(c),
+          periodo,
+          pdf: /^https?:\/\//i.test(pdf) ? pdf : '',
+          estado,
+        });
       });
-      if (!decl) return;
-      if (avisados.has(`${c.ruc}|${ultimo}`)) return;
-      total++;
-      if (telefonoDe(c)) conTel++;
-      else sinTel++;
-    });
-    return { periodo: ultimo, total, conTel, sinTel };
+      const orden = ['sin_aviso', 'por_aprobar', 'en_cola', 'enviada', 'entregada'];
+      filas.sort(
+        (a, b) =>
+          orden.indexOf(a.estado) - orden.indexOf(b.estado) ||
+          a.nombre.localeCompare(b.nombre),
+      );
+    }
+    return {
+      periodo,
+      filas,
+      notificados: filas.filter((f) => f.estado !== 'sin_aviso').length,
+      sinTelefono: filas.filter((f) => !f.tel).length,
+      pendientes: filas.filter((f) => f.estado === 'sin_aviso' && f.tel).length,
+    };
   }, [clients, notificaciones]);
+
+  const encolarAviso = async (fila: {
+    client: Client;
+    ruc: string;
+    nombre: string;
+    tel: string;
+    periodo: string;
+    pdf: string;
+  }) => {
+    if (!fila.tel) return;
+    setBusyId(fila.ruc);
+    try {
+      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo);
+      await crearNotificaciones([
+        {
+          ruc: fila.ruc,
+          cliente_nombre: fila.nombre,
+          canal: 'whatsapp',
+          tipo: 'declaracion',
+          destinatario: fila.tel,
+          asunto,
+          cuerpo,
+          periodo: fila.periodo,
+          metadata: { source: 'web_whatsapp_panel', pdfUrl: fila.pdf || null },
+        },
+      ]);
+      setFeedback('Aviso encolado: el bot lo envía en menos de un minuto.');
+      setTimeout(() => setFeedback(null), 3000);
+      await cargarTodo();
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const aprobarEnvio = async (id: string) => {
     setBusyId(id);
@@ -351,22 +436,90 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
       </div>
 
-      {/* Declaraciones listas que todavía no tienen aviso encolado */}
-      {pendientesNotificar.total > 0 && (
-        <button
-          onClick={() => navigate('notificaciones')}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-left text-xs text-sky-200 hover:bg-sky-500/15"
-        >
-          <span>
-            📄 <strong>{pendientesNotificar.total}</strong> declaración(es) de{' '}
-            {pendientesNotificar.periodo} todavía no tienen aviso por WhatsApp
-            {' '}({pendientesNotificar.conTel} con teléfono, {pendientesNotificar.sinTel} sin teléfono).
-            Cargá números o encolá los envíos desde Notificaciones.
-          </span>
-          <span className="shrink-0 rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950">
-            Ir a Notificaciones
-          </span>
-        </button>
+      {/* Avisos del período: TODOS los declarados, con su estado */}
+      {avisosPeriodo.periodo && (
+        <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-white">
+                Avisos por WhatsApp · {avisosPeriodo.periodo}
+              </div>
+              <p className="mt-1 text-xs text-sky-200/80">
+                Declarados: <strong>{avisosPeriodo.filas.length}</strong> · Notificados:{' '}
+                <strong>{avisosPeriodo.notificados}</strong> · Pendientes con teléfono:{' '}
+                <strong>{avisosPeriodo.pendientes}</strong> · Sin teléfono:{' '}
+                <strong>{avisosPeriodo.sinTelefono}</strong>
+              </p>
+            </div>
+            <button
+              onClick={() => navigate('notificaciones')}
+              className="rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
+            >
+              Cargar teléfonos / ver detalle
+            </button>
+          </div>
+          <div className="mt-3 max-h-72 overflow-auto rounded-xl border border-white/10 bg-slate-950/40">
+            <table className="w-full text-left text-[11px]">
+              <thead className="sticky top-0 bg-slate-950/90 text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Cliente</th>
+                  <th className="px-3 py-2 font-semibold">Teléfono</th>
+                  <th className="px-3 py-2 font-semibold">Estado</th>
+                  <th className="px-3 py-2 text-right font-semibold">Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                {avisosPeriodo.filas.map((f) => {
+                  const colores: Record<string, string> = {
+                    entregada: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
+                    enviada: 'border-sky-500/30 bg-sky-500/15 text-sky-300',
+                    en_cola: 'border-indigo-500/30 bg-indigo-500/15 text-indigo-300',
+                    por_aprobar: 'border-amber-500/30 bg-amber-500/15 text-amber-300',
+                    sin_aviso: 'border-white/15 bg-slate-500/15 text-slate-300',
+                  };
+                  const textos: Record<string, string> = {
+                    entregada: 'Entregada ✓',
+                    enviada: 'Enviada',
+                    en_cola: 'En cola',
+                    por_aprobar: 'Por aprobar',
+                    sin_aviso: 'Sin aviso',
+                  };
+                  return (
+                    <tr key={f.ruc} className="border-t border-white/5">
+                      <td className="px-3 py-1.5 text-slate-200">
+                        {f.nombre}{' '}
+                        <span className="ml-1 font-mono text-[10px] text-slate-500">{f.ruc}</span>
+                      </td>
+                      <td className="px-3 py-1.5 font-mono text-slate-300">
+                        {f.tel || <span className="text-rose-300">falta</span>}
+                      </td>
+                      <td className="px-3 py-1.5">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${colores[f.estado]}`}
+                        >
+                          {textos[f.estado]}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5 text-right">
+                        {f.estado === 'sin_aviso' ? (
+                          <button
+                            onClick={() => void encolarAviso(f)}
+                            disabled={!f.tel || busyId === f.ruc}
+                            className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[10px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                          >
+                            {busyId === f.ruc ? 'Encolando…' : f.tel ? 'Enviar' : 'Sin teléfono'}
+                          </button>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {/* Interruptores de control Extensión <-> Bot */}
