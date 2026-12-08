@@ -19,6 +19,7 @@ import {
   estaSilenciado,
   obtenerHistorial,
   reactivarChat,
+  silencioHasta,
   silenciarChat,
 } from './memoria';
 
@@ -734,6 +735,113 @@ async function marcarNotificacionEntregada(
   }
 }
 
+// ── Conversaciones para responder a mano desde la web ──────────────────────
+// El bot guarda los últimos mensajes de cada chat en memoria y los expone por
+// HTTP local. La web (Centro WhatsApp → Conversaciones) puede leerlos, escribir
+// una respuesta («tomar control») y devolvérselo al bot cuando termina.
+type MensajeChat = { de: 'cliente' | 'bot' | 'vos'; texto: string; ts: number };
+type ChatRegistro = {
+  jid: string;
+  telefono: string;
+  nombre: string;
+  ultimoTexto: string;
+  ultimaVez: number;
+  mensajes: MensajeChat[];
+};
+const conversaciones = new Map<string, ChatRegistro>();
+const MAX_CHATS_MEMORIA = 200;
+const MAX_MENSAJES_CHAT = 30;
+
+function registrarMensajeEnChat(
+  jid: string,
+  de: MensajeChat['de'],
+  texto: string,
+  extra?: { nombre?: string; telefono?: string }
+): void {
+  const limpio = String(texto || '').trim();
+  if (!jid || !limpio) return;
+  let registro = conversaciones.get(jid);
+  if (!registro) {
+    registro = {
+      jid,
+      telefono: extra?.telefono || '',
+      nombre: extra?.nombre || '',
+      ultimoTexto: '',
+      ultimaVez: 0,
+      mensajes: [],
+    };
+    conversaciones.set(jid, registro);
+  }
+  if (extra?.nombre) registro.nombre = extra.nombre;
+  if (extra?.telefono) registro.telefono = extra.telefono;
+  registro.ultimaVez = Date.now();
+  registro.ultimoTexto = limpio.slice(0, 300);
+  registro.mensajes.push({ de, texto: limpio.slice(0, 2000), ts: registro.ultimaVez });
+  if (registro.mensajes.length > MAX_MENSAJES_CHAT) {
+    registro.mensajes.splice(0, registro.mensajes.length - MAX_MENSAJES_CHAT);
+  }
+  if (conversaciones.size > MAX_CHATS_MEMORIA) {
+    const masViejo = [...conversaciones.entries()].sort(
+      (a, b) => a[1].ultimaVez - b[1].ultimaVez
+    )[0];
+    if (masViejo) conversaciones.delete(masViejo[0]);
+  }
+}
+
+function actualizarDatosChat(jid: string, datos: { nombre?: string; telefono?: string }): void {
+  const registro = conversaciones.get(jid);
+  if (!registro) return;
+  if (datos.nombre) registro.nombre = datos.nombre;
+  if (datos.telefono) registro.telefono = datos.telefono;
+}
+
+function textoDeContenido(contenido: Record<string, unknown>): string {
+  if (typeof contenido.text === 'string') return contenido.text;
+  if (contenido.document) {
+    const nombre = typeof contenido.fileName === 'string' ? contenido.fileName : 'Documento';
+    return `📄 ${nombre}`;
+  }
+  if (contenido.image) return '🖼️ Imagen';
+  if (contenido.video) return '🎬 Video';
+  return '';
+}
+
+/** Los chats ordenados por último movimiento, con su estado de control. */
+function listarChats() {
+  return [...conversaciones.values()]
+    .sort((a, b) => b.ultimaVez - a.ultimaVez)
+    .map((c) => ({
+      jid: c.jid,
+      telefono: c.telefono,
+      nombre: c.nombre,
+      ultimoTexto: c.ultimoTexto,
+      ultimaVez: c.ultimaVez,
+      controlHasta: silencioHasta(c.jid),
+      mensajes: c.mensajes,
+    }));
+}
+
+async function leerCuerpoJson(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let cuerpo = '';
+    req.on('data', (trozo) => {
+      cuerpo += trozo;
+      if (cuerpo.length > 30_000) {
+        reject(new Error('cuerpo demasiado grande'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(cuerpo ? JSON.parse(cuerpo) : {});
+      } catch {
+        reject(new Error('JSON inválido'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 async function enviarSeguro(
   sock: WASocket,
   jid: string,
@@ -757,6 +865,11 @@ async function enviarSeguro(
       if (primero) etiquetasEnviadas.delete(primero);
     }
     setTimeout(() => mensajesEnviadosPorBot.delete(enviado.key.id!), 60_000);
+    try {
+      registrarMensajeEnChat(jid, 'bot', textoDeContenido(contenido as Record<string, unknown>));
+    } catch {
+      /* el registro de la conversación no puede romper el envío */
+    }
   }
 }
 
@@ -2002,6 +2115,14 @@ async function iniciarWhatsApp(): Promise<void> {
         `📩 [MSG] de ${jid} fromMe=${Boolean(msg.key.fromMe)} tipo=${tipoMensaje} texto="${texto.slice(0, 60)}"`
       );
 
+      // Queda anotado en la bandeja de conversaciones (para responder a mano
+      // desde la web). El nombre real y el teléfono se completan más abajo.
+      if (!msg.key.fromMe) {
+        registrarMensajeEnChat(jid, 'cliente', texto || `[${tipoMensaje}]`, {
+          nombre: msg.pushName || undefined,
+        });
+      }
+
       if (msg.key.fromMe) {
         if (msg.key.id && mensajesEnviadosPorBot.has(msg.key.id)) continue;
         if (/^!bot\s+off$/i.test(texto)) {
@@ -2044,16 +2165,19 @@ async function iniciarWhatsApp(): Promise<void> {
             });
           }
         } else {
-          // Santiago respondió a mano a un cliente: pausa corta para no
-          // duplicar la respuesta. Antes eran 120 minutos y, como se guarda en
-          // disco, los clientes quedaban sin atención por horas.
-          silenciarChat(jid, 1);
+          // Santiago respondió a mano a un cliente: se anota en la bandeja y el
+          // bot se calla unos minutos para no duplicar la respuesta.
+          registrarMensajeEnChat(jid, 'vos', texto || '[respuesta manual]');
+          silenciarChat(jid, 5);
+          console.log(
+            `🙋 [CONTROL] Respondiste vos a ${jid}: el bot queda en silencio 5 min (podés devolverlo desde la web).`
+          );
         }
         continue;
       }
 
       if (estaSilenciado(jid)) {
-        console.log(`🔇 [MSG] ${jid} está silenciado (!bot off), se ignora.`);
+        console.log(`🔇 [MSG] ${jid} está silenciado (!bot off / control manual), se ignora.`);
         continue;
       }
 
@@ -2139,6 +2263,10 @@ async function iniciarWhatsApp(): Promise<void> {
           cliente ? cliente.ruc : 'no'
         }${clientes.length > 1 ? ` · ${clientes.length} clientes en el número` : ''}).`
       );
+      actualizarDatosChat(jid, {
+        nombre: cliente?.name || msg.pushName || undefined,
+        telefono: telefono || undefined,
+      });
       ultimoReplyPorChat.set(jid, ahora);
 
       if (esAudio && !texto) {
@@ -2324,22 +2452,120 @@ process.on('unhandledRejection', (err) => manejarFalloFatal('unhandledRejection'
 
 // Servidor HTTP /health para Render o monitoreo local
 http
-  .createServer((req, res) => {
-    if (req.url === '/health' || req.url === '/') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          whatsappConnected: estaConectado,
-          reconexiones440: desconexiones440,
-          reconciliacion: ultimaReconciliacion,
-          emailConfigurado: Boolean(RESEND_API_KEY),
-        })
-      );
+  .createServer(async (req, res) => {
+    const origen = String(req.headers.origin || '');
+    const origenPermitido =
+      /^https:\/\/(www\.)?santiagocordova\.com$/i.test(origen) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origen);
+    const cabecerasCors: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': origenPermitido
+        ? origen
+        : 'https://santiagocordova.com',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      // Chrome puede exigir esto para hablar con la red local desde una web
+      // pública (Private Network Access).
+      'Access-Control-Allow-Private-Network': 'true',
+      Vary: 'Origin',
+    };
+    const responder = (codigo: number, datos: unknown) => {
+      res.writeHead(codigo, cabecerasCors);
+      res.end(JSON.stringify(datos));
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cabecerasCors);
+      res.end();
       return;
     }
-    res.writeHead(404);
-    res.end('Not found');
+    let ruta: URL;
+    try {
+      ruta = new URL(req.url || '/', 'http://127.0.0.1');
+    } catch {
+      responder(400, { ok: false, error: 'URL inválida' });
+      return;
+    }
+
+    if (
+      req.method === 'GET' &&
+      (ruta.pathname === '/' || ruta.pathname === '/health')
+    ) {
+      responder(200, {
+        ok: true,
+        whatsappConnected: estaConectado,
+        reconexiones440: desconexiones440,
+        reconciliacion: ultimaReconciliacion,
+        emailConfigurado: Boolean(RESEND_API_KEY),
+        chats: conversaciones.size,
+      });
+      return;
+    }
+
+    // ── Bandeja de conversaciones para responder a mano ─────────────────
+    if (req.method === 'GET' && ruta.pathname === '/chats') {
+      responder(200, {
+        ok: true,
+        whatsappConnected: estaConectado,
+        chats: listarChats(),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && ruta.pathname === '/chats/enviar') {
+      try {
+        const cuerpo = await leerCuerpoJson(req);
+        const texto = String(cuerpo?.texto || '').trim();
+        const jid =
+          String(cuerpo?.jid || '').trim() ||
+          (cuerpo?.telefono ? jidDesdeTelefono(String(cuerpo.telefono)) : '');
+        if (!jid || !texto) {
+          responder(400, { ok: false, error: 'Falta jid/teléfono o texto.' });
+          return;
+        }
+        if (texto.length > 4000) {
+          responder(400, { ok: false, error: 'Texto demasiado largo.' });
+          return;
+        }
+        if (!sockActual || !estaConectado) {
+          responder(503, { ok: false, error: 'WhatsApp no está conectado.' });
+          return;
+        }
+        await enviarSeguro(sockActual, jid, { text: texto });
+        responder(200, { ok: true });
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && ruta.pathname === '/chats/control') {
+      try {
+        const cuerpo = await leerCuerpoJson(req);
+        const jid =
+          String(cuerpo?.jid || '').trim() ||
+          (cuerpo?.telefono ? jidDesdeTelefono(String(cuerpo.telefono)) : '');
+        if (!jid) {
+          responder(400, { ok: false, error: 'Falta jid.' });
+          return;
+        }
+        const minutos = Number(cuerpo?.minutos ?? 0);
+        if (Number.isFinite(minutos) && minutos > 0) {
+          silenciarChat(jid, Math.min(minutos, 1440));
+          console.log(
+            `🙋 [CONTROL] Chat ${jid} tomado a mano: bot en silencio ${Math.min(minutos, 1440)} min.`
+          );
+        } else {
+          reactivarChat(jid);
+          console.log(`🤖 [CONTROL] Chat ${jid} devuelto al bot.`);
+        }
+        responder(200, { ok: true, controlHasta: silencioHasta(jid) });
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+
+    responder(404, { ok: false, error: 'Not found' });
   })
   .listen(PORT, () => {
     console.log(`🌐 Healthcheck activo en puerto ${PORT}`);

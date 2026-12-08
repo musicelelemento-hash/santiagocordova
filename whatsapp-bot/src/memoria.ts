@@ -88,3 +88,9 @@ export function estaSilenciado(jid: string): boolean {
   }
   return true;
 }
+
+/** Hasta cuándo está en silencio el bot en este chat (0 = sin silencio). */
+export function silencioHasta(jid: string): number {
+  const hasta = estado.silenciadosHasta[jid] || 0;
+  return hasta > Date.now() ? hasta : 0;
+}
