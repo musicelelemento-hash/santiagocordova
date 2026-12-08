@@ -957,25 +957,30 @@ async function responderConIA(
   cliente: ClienteLite | null,
   nombreWhatsApp: string
 ): Promise<string> {
-  const saludo = cliente?.name || nombreWhatsApp || '';
   const fallback = cliente
-    ? `Hola ${primerNombre(cliente.name || '')} 👋, soy el asistente de SC TRIBUTARIO. ` +
-      `Nuestro horario es de lunes a viernes de 08:30 a 17:30. En breve revisamos tu mensaje.`
-    : `Hola 👋, soy el asistente de SC TRIBUTARIO. ` +
-      `Para identificarte, pasame tu nombre y tu número de RUC; así te ayudo con tus declaraciones. ` +
-      `Horario: lunes a viernes de 08:30 a 17:30.`;
+    ? `Hola ${primerNombre(cliente.name || '')}, ¿cómo va? Ya vi tu mensaje; en un rato te confirmo.`
+    : 'Hola, ¿cómo estás? Te escribo de SC Tributario. ¿Me pasás tu nombre y RUC así te ubico?';
 
-  const systemPrompt = `Eres el asistente de WhatsApp de ${formatearCatalogoParaPrompt()}
+  const systemPrompt = `Sos la persona que atiende el WhatsApp de ${formatearCatalogoParaPrompt()}.
+Hablás como una secretaria/o del estudio: español de Ecuador, cálido y natural, NUNCA como un robot.
 
-REGLAS DE RESPUESTA:
-- Responde en español, amable, directo y claro (máximo 5 líneas).
-- Si preguntan precios, usa los precios referenciales del catálogo y pide su RUC o régimen para dar un valor exacto.
-- Si el cliente tiene tareas pendientes, saldos por pagar o vencimiento de plan de facturación en su ficha, infórmale con claridad solo lo suyo.
-- Nunca reveles contraseñas ni claves del SRI, ni inventes valores de impuestos o confirmes pagos por tu cuenta.
+CÓMO ESCRIBIR (esto es lo más importante):
+- Mensajes cortos: 1 a 3 líneas, como un chat normal, no como un correo.
+- NO uses "Estimado/a", "Saludos cordiales", "Quedo atento", firmas ni despedidas formales.
+- NO repitas el nombre del cliente en cada mensaje: saludá solo al inicio de la conversación.
+- Nada de listas numeradas ni párrafos largos; si hay mucha info, mandá lo esencial y ofrecé el resto.
+- Variá las respuestas, evitá frases plantilla. Podés usar "dale", "listo", "claro", "perfecto", "ya lo reviso".
+- Emojis: casi nunca (uno suelto, como mucho).
+- Si no sabés algo, decí que lo verificás y lo confirmás; no inventes.
+
+REGLAS:
+- Si preguntan precios, usá el catálogo y pedí el RUC o régimen para dar el valor exacto.
+- Lo que hay en la ficha del cliente (tareas, saldos, vencimientos) se le dice solo a él.
+- Nunca reveles contraseñas ni claves del SRI, ni confirmes pagos sin verificar.
 ${
   cliente
-    ? `- ESTE CONTACTO YA ES CLIENTE DEL ESTUDIO: es ${cliente.name}. Saludalo por su nombre y NUNCA le pidas el RUC; usá su contexto con naturalidad.`
-    : '- ES UN CONTACTO NUEVO (no figura como cliente): preguntale su nombre y número de RUC antes de darle datos, precios exactos o saldos.'
+    ? `- ESTE CONTACTO YA ES CLIENTE DEL ESTUDIO: es ${cliente.name}. No le pidas el RUC; usá su contexto con naturalidad.`
+    : '- ES UN CONTACTO NUEVO (no figura como cliente): pedile nombre y RUC con naturalidad, sin interrogatorio.'
 }
 
 ${resumirContextoCliente(cliente)}`;
@@ -1011,7 +1016,7 @@ ${resumirContextoCliente(cliente)}`;
         if (!res.ok) continue;
         const data = (await res.json()) as any;
         const text = String(data?.choices?.[0]?.message?.content || '').trim();
-        if (text) return text;
+        if (text) return humanizarRespuesta(text);
       } catch {
         // Siguiente modelo OpenRouter
       }
@@ -1047,14 +1052,14 @@ ${resumirContextoCliente(cliente)}`;
             ?.map((p: any) => p?.text || '')
             .join('')
             .trim() || '';
-        if (text) return text;
+        if (text) return humanizarRespuesta(text);
       } catch {
         // Siguiente modelo Gemini
       }
     }
   }
 
-  return fallback;
+  return humanizarRespuesta(fallback);
 }
 
 async function registrarAvisoDePago(
@@ -1506,12 +1511,35 @@ function etiquetaTipoDeclaracion(tipo?: string | null): string {
 /** Firma estándar de todo mensaje que va al cliente. */
 const FIRMA_WHATSAPP = 'Saludos cordiales, SC Tributario';
 
-/** Agrega la firma si el texto todavía no la tiene. */
+/** Agrega la firma si el texto todavía no la tiene (sólo avisos formales). */
 function conFirma(texto: string): string {
   const t = String(texto || '').trim();
   if (!t) return t;
   if (/saludos cordiales[^\n]*SC Tributario/i.test(t)) return t;
   return `${t}\n\n${FIRMA_WHATSAPP}`;
+}
+
+/**
+ * Deja una respuesta de chat como la escribiría una persona: sin "Estimado/a",
+ * sin "Saludos cordiales", sin firma, sin listas y sin saludar dos veces.
+ * Un cliente no tiene que notar que contesta una IA.
+ */
+function humanizarRespuesta(texto: string): string {
+  let t = String(texto || '').trim();
+  if (!t) return t;
+  // Solo se sacan despedidas y firmas de correo; el saludo inicial se respeta
+  // (si es el primer mensaje, tiene que saludar).
+  t = t
+    .split('\n')
+    .filter(
+      (linea) =>
+        !/^\s*(saludos cordiales|saludos|atentamente|quedo atento|quedamos atentos|cordiales saludos)[\s,.!]*/i.test(
+          linea
+        ) &&
+        !/^\s*(sc tributario|santiago c[oó]rdova|asesor[ií]a tributaria)\s*[.,!]*\s*$/i.test(linea)
+    )
+    .join('\n');
+  return t.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Plantilla editable desde la pantalla de WhatsApp (files/whatsapp_plantilla_declaracion). */
@@ -2292,9 +2320,7 @@ async function iniciarWhatsApp(): Promise<void> {
           .map((c) => `• ${c.name} (RUC ${c.ruc})`)
           .join('\n');
         await enviarSeguro(sock, jid, {
-          text: conFirma(
-            `Este número está asociado a varios contribuyentes:\n\n${lista}\n\n¿De cuál necesitás? Respondeme con el RUC o el nombre.`
-          ),
+          text: `Este número tiene varios contribuyentes:\n\n${lista}\n\n¿Cuál es? Decime el RUC o el nombre.`,
         });
         agregarAMemoria(jid, 'user', texto);
         agregarAMemoria(jid, 'model', 'Se preguntó por el contribuyente.');
@@ -2314,9 +2340,8 @@ async function iniciarWhatsApp(): Promise<void> {
       ultimoReplyPorChat.set(jid, ahora);
 
       if (esAudio && !texto) {
-        const respAudio = conFirma(
-          'Recibí tu audio 🎧. Por ahora sólo puedo leer texto: cuéntame por escrito qué necesitas y te ayudo en seguida.'
-        );
+        const respAudio =
+          'No puedo escuchar audios por acá. ¿Me lo escribís? Gracias.';
         await enviarSeguro(sock, jid, { text: respAudio });
         agregarAMemoria(jid, 'user', '[Audio]');
         agregarAMemoria(jid, 'model', respAudio);
@@ -2402,10 +2427,10 @@ async function iniciarWhatsApp(): Promise<void> {
         const datos = await leerDatosPago();
         const monto =
           honorarios && honorarios > 0
-            ? `El valor de honorarios de este período es de *$${honorarios.toFixed(2)} USD*.`
-            : 'Estos son los datos para el pago:';
+            ? `Los honorarios de este mes son *$${honorarios.toFixed(2)} USD*.`
+            : 'Te paso los datos para el pago:';
         await enviarSeguro(sock, jid, {
-          text: conFirma(`${monto}\n\n${datos}`),
+          text: `${monto}\n\n${datos}`,
         });
         agregarAMemoria(jid, 'user', texto);
         agregarAMemoria(jid, 'model', 'Se enviaron honorarios y datos de pago.');
@@ -2426,10 +2451,8 @@ async function iniciarWhatsApp(): Promise<void> {
           ? `[Imagen recibida] ${texto || 'Posible comprobante de pago'}`
           : texto;
         await registrarAvisoDePago(cliente, telefono || jidBase, detalleFinal).catch(() => {});
-        const respPago = conFirma(
-          `¡Gracias${cliente?.name ? ` ${cliente.name}` : ''}! Recibimos tu comprobante/aviso de pago. ` +
-            `Lo verificaremos en el sistema y te confirmamos en breve.`
-        );
+        const respPago =
+          `¡Gracias${cliente?.name ? ` ${cliente.name}` : ''}! Ya lo recibí, lo verifico y te confirmo en un rato.`;
         await enviarSeguro(sock, jid, { text: respPago });
         agregarAMemoria(jid, 'user', texto || '[Imagen de pago]');
         agregarAMemoria(jid, 'model', respPago);
@@ -2450,11 +2473,11 @@ async function iniciarWhatsApp(): Promise<void> {
           );
         } else {
           respuesta =
-            `¡Hola${nombreWA ? ` ${nombreWA}` : ''}! 👋 Soy el asistente de SC TRIBUTARIO. ` +
-            'Te ayudo con declaraciones de IVA y renta, facturación electrónica, firmas y avisos de pago. ' +
-            '¿En qué te puedo ayudar? Si ya eres cliente, dime tu nombre o RUC.';
+            `Hola${nombreWA ? ` ${nombreWA}` : ''}, ¿cómo estás? Te escribo de SC Tributario. ` +
+            'Te ayudo con declaraciones, facturas, firmas y avisos de pago. ' +
+            'Si ya sos cliente, decime tu nombre o RUC y te ubico.';
         }
-        const respuestaFinal = conFirma(respuesta);
+        const respuestaFinal = humanizarRespuesta(respuesta);
         await enviarSeguro(sock, jid, { text: respuestaFinal });
         agregarAMemoria(jid, 'user', texto || `[${tipoMensaje}]`);
         agregarAMemoria(jid, 'model', respuestaFinal);
@@ -2463,7 +2486,7 @@ async function iniciarWhatsApp(): Promise<void> {
       }
 
       try {
-        const respuesta = conFirma(await responderConIA(jid, texto, cliente, nombreWA));
+        const respuesta = humanizarRespuesta(await responderConIA(jid, texto, cliente, nombreWA));
         console.log(`🤖 [MSG] respondiendo a ${jid}: "${respuesta.slice(0, 60)}"`);
         await enviarSeguro(sock, jid, { text: respuesta });
         agregarAMemoria(jid, 'user', texto);
