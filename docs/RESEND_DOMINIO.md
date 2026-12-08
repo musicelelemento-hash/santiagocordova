@@ -77,7 +77,7 @@ En el bot (Render), dejar:
 
 ```
 RESEND_API_KEY=<la clave rotada>
-RESEND_FROM=Soluciones Contables Pro <facturacion@santiagocordova.com>
+RESEND_FROM=SC TRIBUTARIO <facturacion@santiagocordova.com>
 RESEND_REPLY_TO=santiagocordova@gmail.com
 ```
 
@@ -86,7 +86,7 @@ Y **quitar** `RESEND_FROM_FALLBACK` (o dejarlo vacío).
 Mientras no esté verificado, el despachador usa el respaldo:
 
 ```
-RESEND_FROM_FALLBACK=Soluciones Contables Pro <onboarding@resend.dev>
+RESEND_FROM_FALLBACK=SC TRIBUTARIO <onboarding@resend.dev>
 ```
 
 Ese remitente **solo entrega al correo de la cuenta de Resend** — sirve para

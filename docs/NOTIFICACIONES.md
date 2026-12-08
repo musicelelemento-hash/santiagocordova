@@ -109,7 +109,7 @@ Resend es el que ya usa la web en Facturadores (`services/resendEmailService.ts`
 1. Crear la API key en <https://resend.com/api-keys>.
 2. Verificar el dominio `santiagocordova.com` en Resend (registros DNS: SPF, DKIM).
 3. En Render (bot): `RESEND_API_KEY`, y opcional `RESEND_FROM`
-   (por defecto `Soluciones Contables Pro <facturacion@santiagocordova.com>`) y
+   (por defecto `SC TRIBUTARIO <facturacion@santiagocordova.com>`) y
    `RESEND_REPLY_TO`.
 
 Ventaja: no depende de un Gmail autorizado por chat. El correo sale con el PDF
