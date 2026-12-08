@@ -123,7 +123,10 @@ const etiquetaEstado = (n: Pick<Notificacion, 'estado' | 'programada_para' | 'me
   switch (n.estado) {
     case 'pendiente': return 'En cola';
     case 'programado': return 'Programada';
-    case 'enviado': return 'Enviada';
+    case 'enviado':
+      return n.metadata && typeof n.metadata === 'object' && (n.metadata as Record<string, unknown>).entregadoEn
+        ? 'Entregada ✓'
+        : 'Enviada';
     case 'fallido': return 'Fallida';
     case 'cancelado': return 'Cancelada';
     default: return String(n.estado);

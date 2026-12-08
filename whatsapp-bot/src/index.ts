@@ -55,9 +55,9 @@ const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY);
 const logger = pino({ level: process.env.BAILEYS_DEBUG === '1' ? 'debug' : 'silent' });
 const ultimoReplyPorChat = new Map<string, number>();
 const mensajesEnviadosPorBot = new Set<string>();
-// id del mensaje -> a quién se le mandó, para poder confirmar la ENTREGA
-// (doble flechita). Sin esto, "enviado" sólo significa "el servidor lo aceptó".
-const etiquetasEnviadas = new Map<string, string>();
+// id del mensaje -> a quién se le mandó y qué notificación es, para poder
+// confirmar la ENTREGA (doble flechita) y dejarla anotada en la fila.
+const etiquetasEnviadas = new Map<string, { destino: string; notifId?: string }>();
 const menuAdminActivo = new Map<string, number>();
 
 let sockActual: WASocket | null = null;
@@ -624,10 +624,38 @@ async function analizarComprobanteBancario(
   return null;
 }
 
+/** Deja anotada en la fila de `notifications` la entrega/lectura confirmada. */
+async function marcarNotificacionEntregada(
+  notifId: string,
+  estado: number,
+  destino: string
+): Promise<void> {
+  try {
+    const { data } = await supabase
+      .from('notifications')
+      .select('metadata')
+      .eq('id', notifId)
+      .maybeSingle();
+    const meta =
+      data?.metadata && typeof data.metadata === 'object'
+        ? (data.metadata as Record<string, unknown>)
+        : {};
+    const parche: Record<string, unknown> = { ...meta };
+    const ahora = new Date().toISOString();
+    if (!parche.entregadoEn) parche.entregadoEn = ahora;
+    if (estado >= 4) parche.leidoEn = ahora;
+    parche.entregadoA = destino;
+    await supabase.from('notifications').update({ metadata: parche }).eq('id', notifId);
+  } catch {
+    // Si la fila ya no está, no rompe el envío.
+  }
+}
+
 async function enviarSeguro(
   sock: WASocket,
   jid: string,
-  contenido: Parameters<WASocket['sendMessage']>[1]
+  contenido: Parameters<WASocket['sendMessage']>[1],
+  notifId?: string
 ): Promise<void> {
   const destino = await resolverDestino(sock, jid);
   let enviado: any;
@@ -640,7 +668,7 @@ async function enviarSeguro(
   }
   if (enviado?.key?.id) {
     mensajesEnviadosPorBot.add(enviado.key.id);
-    etiquetasEnviadas.set(enviado.key.id, jid);
+    etiquetasEnviadas.set(enviado.key.id, { destino: jid, notifId });
     if (etiquetasEnviadas.size > 500) {
       const primero = etiquetasEnviadas.keys().next().value;
       if (primero) etiquetasEnviadas.delete(primero);
@@ -992,18 +1020,28 @@ async function procesarColaWhatsApp(): Promise<void> {
             : null;
 
         if (pdf) {
-          await enviarSeguro(sockActual, jid, {
-            document: pdf.buffer,
-            mimetype: 'application/pdf',
-            fileName: pdf.filename,
-            caption: String(n.cuerpo || '').trim() || undefined,
-          });
+          await enviarSeguro(
+            sockActual,
+            jid,
+            {
+              document: pdf.buffer,
+              mimetype: 'application/pdf',
+              fileName: pdf.filename,
+              caption: String(n.cuerpo || '').trim() || undefined,
+            },
+            n.id
+          );
         } else {
-          await enviarSeguro(sockActual, jid, {
-            text:
-              String(n.cuerpo || '').trim() ||
-              'Notificación de SC TRIBUTARIO.',
-          });
+          await enviarSeguro(
+            sockActual,
+            jid,
+            {
+              text:
+                String(n.cuerpo || '').trim() ||
+                'Notificación de SC TRIBUTARIO.',
+            },
+            n.id
+          );
         }
 
         await supabase
@@ -1612,17 +1650,20 @@ async function iniciarWhatsApp(): Promise<void> {
 
   // Acuse de entrega de lo que manda el bot: status 3 = entregado (doble
   // flechita), 4 = leído. Si nunca llega a 3, el cliente NO lo recibió.
+  // Cuando la notificación viene de la cola, la entrega queda anotada en la
+  // fila (`metadata.entregadoEn`) y la pantalla la muestra.
   sock.ev.on('messages.update', (actualizaciones) => {
     for (const u of actualizaciones) {
       const id = u.key?.id;
       const estado = Number((u as any).update?.status || 0);
       if (!id || estado < 3) continue;
-      const destino = etiquetasEnviadas.get(id);
-      if (destino) {
+      const info = etiquetasEnviadas.get(id);
+      if (info) {
         etiquetasEnviadas.delete(id);
         console.log(
-          `📬 [RECIBO] ${estado >= 4 ? 'leído' : 'entregado'} a ${destino} (status ${estado})`
+          `📬 [RECIBO] ${estado >= 4 ? 'leído' : 'entregado'} a ${info.destino} (status ${estado})`
         );
+        if (info.notifId) void marcarNotificacionEntregada(info.notifId, estado, info.destino);
       }
     }
   });
