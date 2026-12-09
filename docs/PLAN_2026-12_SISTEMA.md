@@ -185,17 +185,27 @@ Reglas que deben quedar explícitas y en un solo lugar:
 
 ---
 
-## 6 · Decisiones que necesito del usuario
+## 6 · Decisiones tomadas (09-dic-2026)
 
-1. ¿El pago acoplado debe **marcar a todos los miembros como pagados** (recomendado)
-   o sólo registrar un "pago de grupo" sin tocar las cuentas?
-2. ¿Los grupos los definimos **por teléfono compartido** (Encalada, Walter-Rita) o
-   preferís cargarlos manualmente uno por uno?
-3. ¿El monto del grupo es **siempre el mismo** (15 y 10) o puede cambiar por mes?
-4. ¿Querés que el bot **responda solo** "Muy amable, estimado. ¡Gracias!" cuando
-   llega un comprobante, o siempre revisión manual?
-5. Para la interfaz: ¿preferís **menú lateral** (sidebar) o **barra superior** con
-   tarjetas? (Recomiendo sidebar colapsable + panel "Hoy").
+1. **Pago acoplado → marcar todas las cuentas como pagadas** en un clic.
+2. **Detección automática por teléfono compartido**, con confirmación.
+3. **Monto fijo por grupo**, pero **hay más grupos** además de Encalada y
+   Walter-Rita: hace falta un **editor manual de grupos** (elegir integrantes,
+   monto y teléfono) además de la sugerencia automática.
+4. **Respuesta al comprobante: siempre revisión manual** (el bot no responde solo).
+5. **Interfaz: limpiar la actual sin cambiar la estructura** (sin menú lateral
+   nuevo). Reducir tarjetas, textos y colores; agrupar lo secundario en
+   "Ajustes" y dejar una acción principal por pantalla.
+
+### Siguiente orden de trabajo acordado
+1. **Grupos de pago manuales** en Cobros/Pagos (crear, editar, eliminar) —
+   cubre los "grupitos" que no comparten teléfono.
+2. **Limpieza visual** de las pantallas actuales: menos tarjetas, textos
+   secundarios plegados en "Ajustes", un solo color de acento y barras de
+   progreso uniformes.
+3. **Unificar mensajes** de WhatsApp: plantilla A (declaración) y B
+   (comprobantes adicionales), editables, sin textos ad hoc.
+4. **Semestrales** en Bucle + informe mensual por grupo/cliente.
 
 ---
 
