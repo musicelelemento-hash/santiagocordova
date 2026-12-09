@@ -117,6 +117,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     client: Client | null;
   } | null>(null);
   const [declSeleccionada, setDeclSeleccionada] = useState<string>('');
+  const [marcarGrupo, setMarcarGrupo] = useState(false);
   const [enviandoAck, setEnviandoAck] = useState(false);
   const updateClientStore = useAppStore((s) => s.updateClient);
 
@@ -840,9 +841,22 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       .sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')));
   };
 
+  /** Clientes que comparten el teléfono del aviso (parejas/familias que pagan juntos). */
+  const grupoPagoDe = (nota: Notificacion | null): Client[] => {
+    if (!nota) return [];
+    const tel = String(nota.destinatario || '').replace(/\D/g, '').slice(-9);
+    if (tel.length < 9) return [];
+    return clients.filter((c) => {
+      const t = telefonoDe(c);
+      return t.length >= 9 && t.slice(-9) === tel;
+    });
+  };
+
   const abrirPagoModal = (nota: Notificacion) => {
     const client = clients.find((c) => String(c.ruc) === String(nota.ruc)) || null;
     setPagoModal({ nota, client });
+    const grupo = grupoPagoDe(nota);
+    setMarcarGrupo(grupo.length > 1);
     const primera = pendientesDeCobro(client)[0];
     setDeclSeleccionada(
       primera
@@ -940,16 +954,25 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     if (!modal) return;
     setBusyId(modal.nota.id);
     try {
-      let marcada = false;
-      if (modo !== 'revisar' && modal.client) {
-        const decl = pendientesDeCobro(modal.client).find(
-          (d) =>
-            `${String(d.period || '')}|${String((d as unknown as { type?: string }).type || 'IVA')}` ===
-            declSeleccionada,
-        );
-        if (decl) {
-          await marcarDeclaracionPagada(modal.client, decl);
-          marcada = true;
+      const grupo = grupoPagoDe(modal.nota);
+      const objetivos = marcarGrupo && grupo.length > 1 ? grupo : modal.client ? [modal.client] : [];
+      let marcadas = 0;
+      if (modo !== 'revisar') {
+        for (const cliente of objetivos) {
+          const pendientes = pendientesDeCobro(cliente);
+          const decl =
+            marcarGrupo && grupo.length > 1
+              ? pendientes[0]
+              : pendientes.find(
+                  (d) =>
+                    `${String(d.period || '')}|${String(
+                      (d as unknown as { type?: string }).type || 'IVA',
+                    )}` === declSeleccionada,
+                );
+          if (decl) {
+            await marcarDeclaracionPagada(cliente, decl);
+            marcadas++;
+          }
         }
       }
       let respondido = false;
@@ -958,9 +981,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       setFeedback(
         modo === 'revisar'
           ? 'Aviso marcado como revisado (sin tocar el pago).'
-          : `Pago marcado${marcada ? `: ${modal.client?.name}` : ''}${
-              respondido ? ' · respuesta enviada' : ' (sin respuesta)'
-            }.`,
+          : `Pago marcado: ${marcadas} cuenta(s)${respondido ? ' · respuesta enviada' : ' (sin respuesta)'}.`,
       );
       setTimeout(() => setFeedback(null), 4500);
       setPagoModal(null);
@@ -1838,6 +1859,14 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                               ≈ ${monto}
                             </span>
                           )}
+                          {(() => {
+                            const grupo = grupoPagoDe(n);
+                            return grupo.length > 1 ? (
+                              <span className="rounded bg-violet-500/15 px-2 py-0.5 text-[11px] font-bold text-violet-300">
+                                Acoplado: {grupo.length} cuentas
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                         <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
                           {n.cuerpo}
@@ -1949,6 +1978,25 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                   );
                 })()}
 
+                {(() => {
+                  const grupo = grupoPagoDe(pagoModal.nota);
+                  if (grupo.length < 2) return null;
+                  return (
+                    <label className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-100">
+                      <input
+                        type="checkbox"
+                        checked={marcarGrupo}
+                        onChange={(e) => setMarcarGrupo(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong>Pago acoplado</strong>: este teléfono es de{' '}
+                        {grupo.map((g) => g.name).join(' · ')} ({grupo.length} cuentas). Si está
+                        tildado, se marcan las {grupo.length} como pagadas de una.
+                      </span>
+                    </label>
+                  );
+                })()}
                 {pagoModal.client ? (
                   pendientesDeCobro(pagoModal.client).length > 0 ? (
                     <div className="mt-3 space-y-1.5">
