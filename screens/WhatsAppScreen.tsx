@@ -87,7 +87,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [config, setConfig] = useState<WhatsAppBotConfig>({
     autoEnviarDesdeExtension: false,
     pausaEnvios: false,
-    respuestasAutomaticas: true,
+    // Por defecto el bot está en silencio: sólo escucha y registra comprobantes.
+    respuestasAutomaticas: false,
     actualizadoEn: '',
   });
   const [savingConfig, setSavingConfig] = useState(false);
@@ -308,7 +309,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           setConfig({
             autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
             pausaEnvios: Boolean(parsed?.pausaEnvios),
-            respuestasAutomaticas: parsed?.respuestasAutomaticas !== false,
+            respuestasAutomaticas: parsed?.respuestasAutomaticas === true,
             actualizadoEn: String(parsed?.actualizadoEn || ''),
           });
         } catch {
@@ -337,9 +338,44 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     setConfig(next);
     setSavingConfig(true);
     try {
+      // El interruptor de respuestas se aplica YA en el bot local (archivo),
+      // sin depender de que Supabase responda; después se persiste en la nube.
+      if (parcial.respuestasAutomaticas !== undefined) {
+        for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
+          try {
+            const res = await fetch(`${base}/config/respuestas`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ on: next.respuestasAutomaticas }),
+              signal: AbortSignal.timeout(5000),
+            });
+            if (res.ok) break;
+          } catch {
+            // Probar el otro host
+          }
+        }
+      }
+      // Se fusiona con lo que hay guardado AHORA: si otra pestaña u otro
+      // proceso tocó la config, no se pisan los campos ajenos (esto era lo que
+      // volvía a prender el bot solo).
+      let actual: Record<string, unknown> = {};
+      try {
+        const { data } = await supabase
+          .from('files')
+          .select('content')
+          .eq('id', CONFIG_DOC_ID)
+          .maybeSingle();
+        if (data?.content) {
+          actual = JSON.parse(
+            typeof data.content === 'string' ? data.content : JSON.stringify(data.content),
+          );
+        }
+      } catch {
+        // Si Supabase no responde, se guarda igual lo que tenemos.
+      }
       await supabase.from('files').upsert({
         id: CONFIG_DOC_ID,
-        content: JSON.stringify(next),
+        content: JSON.stringify({ ...actual, ...next }),
         updated_at: new Date().toISOString(),
       });
       setFeedback('Configuración guardada.');

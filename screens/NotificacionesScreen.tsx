@@ -36,6 +36,7 @@ import type { CanalNotificacion, EstadoNotificacion, Notificacion } from '../ser
 import type { Client, Declaration } from '../types/client';
 import type { Screen } from '../types';
 import { supabase } from '../services/supabase';
+import { useAppStore } from '../store/useAppStore';
 
 interface NotificacionesScreenProps {
   navigate: (screen: Screen) => void;
@@ -237,6 +238,9 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
   const [telRecienGuardados, setTelRecienGuardados] = useState<string[]>([]);
   const [cargaMasiva, setCargaMasiva] = useState('');
   const [cargandoMasivo, setCargandoMasivo] = useState(false);
+  const [guardadosSesion, setGuardadosSesion] = useState(0);
+  const [errorGuardado, setErrorGuardado] = useState<string | null>(null);
+  const updateClientStore = useAppStore((s) => s.updateClient);
 
   // Bandeja
   const [filtroCanal, setFiltroCanal] = useState<FiltroCanal>('todos');
@@ -581,14 +585,11 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
     }
     setGuardandoTel(ruc);
     try {
-      const actuales = Array.isArray(fila.client.phones)
-        ? fila.client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
-        : [];
-      const { error } = await supabase
-        .from('clients')
-        .update({ phones: Array.from(new Set([...actuales, escrito])) })
-        .eq('id', fila.client.id);
-      if (error) throw error;
+      const resultado = await guardarTelefonoEnFicha(fila.client, escrito);
+      if (!resultado.ok) {
+        avisar(`No se pudo guardar el teléfono: ${resultado.error || ''}`);
+        return;
+      }
       const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo, honorariosDeCliente(fila.client));
       await crearNotificaciones([
         {
@@ -756,31 +757,86 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
   };
 
   /** Guarda el número en la ficha. NO encola ni envía nada. */
-  const guardarSoloTelefono = async (client: Client, escritoRaw: string) => {
-    const escrito = String(escritoRaw || '').trim();
+  /**
+   * Guarda el número en la ficha de forma confiable:
+   * 1) API local del bot (service key → no depende de la RLS). Si Supabase está
+   *    lento, el bot lo deja en cola local y lo sincroniza solo.
+   * 2) Si el bot no está disponible, se intenta Supabase directo.
+   * Devuelve el error para mostrarlo (antes fallaba en silencio y parecía que
+   * «se borraba todo»).
+   */
+  const guardarTelefonoEnFicha = async (
+    client: Client,
+    escrito: string,
+  ): Promise<{ ok: boolean; pendiente?: boolean; error?: string }> => {
     const tel = normalizarTelEcuador(escrito);
-    if (!tel) {
-      avisar('Teléfono inválido: 09XXXXXXXX o 5939XXXXXXXX.');
-      return;
+    if (!tel) return { ok: false, error: 'Teléfono inválido: 09XXXXXXXX o 5939XXXXXXXX.' };
+    for (const base of ['http://127.0.0.1:3901', 'http://localhost:3901']) {
+      try {
+        const res = await fetch(`${base}/clientes/telefono`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ruc: client.ruc, telefono: tel }),
+          signal: AbortSignal.timeout(20000),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          phones?: string[];
+          pendiente?: boolean;
+          error?: string;
+        } | null;
+        if (res.ok && data?.ok) {
+          const phones = Array.isArray(data.phones) && data.phones.length ? data.phones : [tel];
+          updateClientStore(client.id, { phones });
+          return { ok: true, pendiente: Boolean(data.pendiente) };
+        }
+        if (res.status === 400 || res.status === 404) {
+          return { ok: false, error: data?.error || 'El cliente no existe en la base.' };
+        }
+      } catch {
+        // El bot no está disponible: se prueba Supabase directo.
+      }
     }
-    setGuardandoTel(client.ruc);
     try {
       const actuales = Array.isArray(client.phones)
         ? client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
         : [];
       const digitos = escrito.replace(/\D/g, '');
-      const local =
-        digitos.length === 10 && digitos.startsWith('0') ? digitos : `0${tel.slice(3)}`;
+      const local = digitos.length === 10 && digitos.startsWith('0') ? digitos : `0${tel.slice(3)}`;
+      const phones = Array.from(new Set([...actuales, local]));
       const { error } = await supabase
         .from('clients')
-        .update({ phones: Array.from(new Set([...actuales, local])) })
+        .update({ phones })
         .eq('id', client.id);
-      if (error) throw error;
+      if (error) return { ok: false, error: error.message };
+      updateClientStore(client.id, { phones });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: mensajeDeError(e) };
+    }
+  };
+
+  const guardarSoloTelefono = async (client: Client, escritoRaw: string) => {
+    const escrito = String(escritoRaw || '').trim();
+    setGuardandoTel(client.ruc);
+    setErrorGuardado(null);
+    try {
+      const resultado = await guardarTelefonoEnFicha(client, escrito);
+      if (!resultado.ok) {
+        setErrorGuardado(
+          `${client.name || client.ruc}: ${resultado.error || 'no se pudo guardar'}`,
+        );
+        avisar(`No se pudo guardar: ${client.name}. ${resultado.error || ''}`);
+        return;
+      }
       setTelRecienGuardados((prev) => [...prev, client.ruc]);
       setTelInputs((prev) => ({ ...prev, [client.ruc]: '' }));
-      avisar(`Teléfono guardado para ${client.name}. NO se envió ningún mensaje.`);
-    } catch (e) {
-      avisar(`No se pudo guardar: ${mensajeDeError(e)}`);
+      setGuardadosSesion((n) => n + 1);
+      avisar(
+        resultado.pendiente
+          ? `Teléfono guardado (local) para ${client.name}. Se sincroniza solo cuando Supabase responda. NO se envió nada.`
+          : `Teléfono guardado para ${client.name}. NO se envió ningún mensaje.`,
+      );
     } finally {
       setGuardandoTel(null);
     }
@@ -821,20 +877,13 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
           noEncontrados.push(linea);
           continue;
         }
-        const actuales = Array.isArray(fila.client.phones)
-          ? fila.client.phones.filter((p) => String(p || '').replace(/\D/g, '').length >= 9)
-          : [];
-        const local =
-          telCrudo.length === 10 && telCrudo.startsWith('0') ? telCrudo : `0${tel.slice(3)}`;
-        const { error } = await supabase
-          .from('clients')
-          .update({ phones: Array.from(new Set([...actuales, local])) })
-          .eq('id', fila.client.id);
-        if (error) {
+        const resultado = await guardarTelefonoEnFicha(fila.client, telCrudo);
+        if (!resultado.ok) {
           noEncontrados.push(linea);
           continue;
         }
         guardados++;
+        setGuardadosSesion((n) => n + 1);
         setTelRecienGuardados((prev) => [...prev, fila.client.ruc]);
       }
       avisar(
@@ -1592,6 +1641,24 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
             viejos y negocios cerrados—. Acá sólo se <strong>guarda el número</strong>: no se encola
             ni se envía nada. Cuando quieras avisar algo, usá WhatsApp → «Avisos del período».
           </div>
+          {(guardadosSesion > 0 || errorGuardado) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {guardadosSesion > 0 && (
+                <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-300">
+                  ✅ {guardadosSesion} guardado(s) en esta sesión
+                </span>
+              )}
+              {errorGuardado && (
+                <span className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-rose-300">
+                  ⚠ {errorGuardado}
+                </span>
+              )}
+              <span className="text-slate-500">
+                Si Supabase está lento, el número queda en cola local del bot y se sincroniza
+                solo: no se pierde.
+              </span>
+            </div>
+          )}
 
           <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
