@@ -46,6 +46,16 @@ const PLANTILLA_DOC_ID = 'whatsapp_plantilla_declaracion';
 const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
 const CONTACTOS_DOC_ID = 'whatsapp_contactos';
 const RESPUESTA_PAGO_DOC_ID = 'whatsapp_respuesta_pago';
+const GRUPOS_PAGO_DOC_ID = 'grupos_pago';
+
+interface GrupoPago {
+  id: string;
+  nombre: string;
+  telefono: string;
+  miembros: string[];
+  montoMensual: number;
+  activo?: boolean;
+}
 /** Respuesta por defecto cuando el cliente avisa que pagó (editable). */
 const RESPUESTA_PAGO_DEFAULT = 'Muy amable, estimado. ¡Gracias!';
 
@@ -118,6 +128,15 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   } | null>(null);
   const [declSeleccionada, setDeclSeleccionada] = useState<string>('');
   const [marcarGrupo, setMarcarGrupo] = useState(false);
+  const [gruposPago, setGruposPago] = useState<GrupoPago[]>([]);
+  const [mostrarGrupos, setMostrarGrupos] = useState(false);
+  const [nuevoGrupo, setNuevoGrupo] = useState<{
+    nombre: string;
+    telefono: string;
+    monto: string;
+    miembros: string[];
+  }>({ nombre: '', telefono: '', monto: '', miembros: [] });
+  const [busquedaGrupo, setBusquedaGrupo] = useState('');
   const [enviandoAck, setEnviandoAck] = useState(false);
   const updateClientStore = useAppStore((s) => s.updateClient);
 
@@ -382,6 +401,30 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           if (t) setRespuestaPago(t);
         } catch {
           /* queda la respuesta por defecto */
+        }
+      }
+
+      const { data: gruposDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', GRUPOS_PAGO_DOC_ID)
+        .maybeSingle();
+      if (gruposDoc?.content) {
+        try {
+          const parsed =
+            typeof gruposDoc.content === 'string'
+              ? JSON.parse(gruposDoc.content)
+              : gruposDoc.content;
+          const lista = Array.isArray((parsed as { grupos?: unknown })?.grupos)
+            ? ((parsed as { grupos: GrupoPago[] }).grupos || [])
+            : [];
+          setGruposPago(
+            lista.filter(
+              (g) => g && typeof g === 'object' && Array.isArray(g.miembros) && g.miembros.length > 0,
+            ),
+          );
+        } catch {
+          /* sin grupos guardados */
         }
       }
 
@@ -665,6 +708,75 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     };
   }, [clients, notificaciones]);
 
+  /** Sugerencias: teléfonos compartidos que todavía no están en un grupo manual. */
+  const gruposSugeridos = useMemo(() => {
+    const porTel = new Map<string, Client[]>();
+    clients.forEach((c) => {
+      const t = telefonoDe(c);
+      if (t.length < 9) return;
+      const k = t.slice(-9);
+      porTel.set(k, [...(porTel.get(k) || []), c]);
+    });
+    const cubiertos = new Set(gruposPago.flatMap((g) => g.miembros.map(String)));
+    return [...porTel.entries()]
+      .filter(([, cs]) => cs.length > 1 && !cs.every((c) => cubiertos.has(String(c.ruc))))
+      .map(([tel, cs]) => ({
+        telefono: tel,
+        clientes: cs,
+        monto: cs.reduce((s, c) => s + (honorariosDeCliente(c) || 0), 0),
+      }));
+  }, [clients, gruposPago]);
+
+  const crearGrupoDesdeSugerencia = async (s: {
+    telefono: string;
+    clientes: Client[];
+    monto: number;
+  }) => {
+    const id = `g-${Date.now().toString(36)}`;
+    const nombre = `Familia ${String(s.clientes[0]?.name || '').split(' ')[0] || 'acoplada'}`;
+    await guardarGruposPago([
+      ...gruposPago,
+      {
+        id,
+        nombre,
+        telefono: s.telefono,
+        miembros: s.clientes.map((c) => String(c.ruc)),
+        montoMensual: s.monto,
+      },
+    ]);
+  };
+
+  const crearGrupoManual = async () => {
+    const nombre = nuevoGrupo.nombre.trim();
+    const telefono = nuevoGrupo.telefono.replace(/\D/g, '');
+    const monto = Number(String(nuevoGrupo.monto).replace(',', '.')) || 0;
+    if (!nombre || nuevoGrupo.miembros.length === 0) {
+      setFeedback('Poné un nombre y elegí al menos un integrante.');
+      setTimeout(() => setFeedback(null), 3000);
+      return;
+    }
+    await guardarGruposPago([
+      ...gruposPago,
+      {
+        id: `g-${Date.now().toString(36)}`,
+        nombre,
+        telefono,
+        miembros: [...nuevoGrupo.miembros],
+        montoMensual: monto,
+      },
+    ]);
+    setNuevoGrupo({ nombre: '', telefono: '', monto: '', miembros: [] });
+    setBusquedaGrupo('');
+  };
+
+  const actualizarGrupo = async (id: string, parche: Partial<GrupoPago>) => {
+    await guardarGruposPago(gruposPago.map((g) => (g.id === id ? { ...g, ...parche } : g)));
+  };
+
+  const eliminarGrupo = async (id: string) => {
+    await guardarGruposPago(gruposPago.filter((g) => g.id !== id));
+  };
+
   /** «Correr todo de una»: encola el comprobante a todos los pendientes con teléfono. */
   const encolarTodosLosPendientes = async () => {
     const pendientes = avisosPeriodo.filas.filter((f) => f.estado === 'sin_aviso' && f.tel);
@@ -841,15 +953,65 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       .sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')));
   };
 
-  /** Clientes que comparten el teléfono del aviso (parejas/familias que pagan juntos). */
+  /** Grupo manual (files/grupos_pago): parejas/familias que pagan juntas. */
+  const grupoManualDeNota = (nota: Notificacion | null): GrupoPago | null => {
+    if (!nota) return null;
+    const tel = String(nota.destinatario || '').replace(/\D/g, '').slice(-9);
+    return (
+      gruposPago.find(
+        (g) =>
+          (g.telefono && String(g.telefono).replace(/\D/g, '').slice(-9) === tel) ||
+          (Array.isArray(g.miembros) && g.miembros.includes(String(nota.ruc))),
+      ) || null
+    );
+  };
+
+  /** Clientes del pago: primero el grupo manual, si no los que comparten teléfono. */
   const grupoPagoDe = (nota: Notificacion | null): Client[] => {
     if (!nota) return [];
+    const manual = grupoManualDeNota(nota);
+    if (manual) {
+      const miembros = manual.miembros
+        .map((ruc) => clients.find((c) => String(c.ruc) === String(ruc)))
+        .filter(Boolean) as Client[];
+      if (miembros.length) return miembros;
+    }
     const tel = String(nota.destinatario || '').replace(/\D/g, '').slice(-9);
     if (tel.length < 9) return [];
     return clients.filter((c) => {
       const t = telefonoDe(c);
       return t.length >= 9 && t.slice(-9) === tel;
     });
+  };
+
+  const montoGrupoDe = (nota: Notificacion | null): number => {
+    const manual = grupoManualDeNota(nota);
+    if (manual) return Number(manual.montoMensual) || 0;
+    return grupoPagoDe(nota).reduce((s, c) => s + (honorariosDeCliente(c) || 0), 0);
+  };
+
+  const nombreGrupoDe = (nota: Notificacion | null): string => {
+    const manual = grupoManualDeNota(nota);
+    if (manual) return manual.nombre;
+    return grupoPagoDe(nota)
+      .map((c) => c.name)
+      .join(' · ');
+  };
+
+  const guardarGruposPago = async (nuevos: GrupoPago[]) => {
+    setGruposPago(nuevos);
+    try {
+      await supabase.from('files').upsert({
+        id: GRUPOS_PAGO_DOC_ID,
+        content: JSON.stringify({ grupos: nuevos }),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Grupos de pago guardados.');
+      setTimeout(() => setFeedback(null), 2500);
+    } catch {
+      setFeedback('No se pudieron guardar los grupos de pago.');
+      setTimeout(() => setFeedback(null), 3000);
+    }
   };
 
   const abrirPagoModal = (nota: Notificacion) => {
@@ -1802,6 +1964,187 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
       ) : (
         <div className="space-y-3">
+          <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.06] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold text-white">Grupos de pago (acoplados)</div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Parejas o familias que pagan una sola cantidad. Se detectan por teléfono
+                  compartido o se crean a mano.
+                </p>
+              </div>
+              <button
+                onClick={() => setMostrarGrupos((v) => !v)}
+                className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-[11px] font-bold text-violet-200 hover:bg-violet-500/25"
+              >
+                {mostrarGrupos ? 'Ocultar' : `Administrar (${gruposPago.length})`}
+              </button>
+            </div>
+
+            {mostrarGrupos && (
+              <div className="mt-3 space-y-3">
+                {gruposPago.length > 0 && (
+                  <div className="space-y-1.5">
+                    {gruposPago.map((g) => (
+                      <div
+                        key={g.id}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-slate-950/40 px-2.5 py-2 text-[11px]"
+                      >
+                        <input
+                          value={g.nombre}
+                          onChange={(e) =>
+                            setGruposPago((prev) =>
+                              prev.map((x) => (x.id === g.id ? { ...x, nombre: e.target.value } : x)),
+                            )
+                          }
+                          onBlur={() => void actualizarGrupo(g.id, { nombre: g.nombre })}
+                          className="w-44 rounded border border-white/10 bg-slate-950/60 px-2 py-1 text-white"
+                          placeholder="Nombre del grupo"
+                        />
+                        <span className="text-slate-400">{g.miembros.length} integrantes</span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {g.telefono ? `0${g.telefono.replace(/\D/g, '').slice(-9)}` : 'sin teléfono'}
+                        </span>
+                        <span className="ml-auto flex items-center gap-1.5">
+                          <span className="text-slate-500">$</span>
+                          <input
+                            value={String(g.montoMensual ?? '')}
+                            onChange={(e) =>
+                              setGruposPago((prev) =>
+                                prev.map((x) =>
+                                  x.id === g.id
+                                    ? { ...x, montoMensual: Number(e.target.value.replace(',', '.')) || 0 }
+                                    : x,
+                                ),
+                              )
+                            }
+                            onBlur={() => void actualizarGrupo(g.id, { montoMensual: g.montoMensual })}
+                            className="w-16 rounded border border-white/10 bg-slate-950/60 px-2 py-1 text-right font-mono text-emerald-300"
+                          />
+                          <button
+                            onClick={() => void eliminarGrupo(g.id)}
+                            className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-500/20"
+                          >
+                            Eliminar
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {gruposSugeridos.length > 0 && (
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                      Sugerencias por teléfono compartido
+                    </div>
+                    {gruposSugeridos.map((s) => (
+                      <div
+                        key={s.telefono}
+                        className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-slate-950/40 px-2.5 py-2 text-[11px]"
+                      >
+                        <span className="text-slate-300">
+                          {s.clientes.map((c) => c.name).join(' · ')}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          0{s.telefono.replace(/\D/g, '').slice(-9)}
+                        </span>
+                        <span className="font-mono text-emerald-300">
+                          ${s.monto.toFixed(2)}
+                        </span>
+                        <button
+                          onClick={() => void crearGrupoDesdeSugerencia(s)}
+                          className="ml-auto rounded bg-violet-500 px-2 py-1 text-[10px] font-bold text-white hover:bg-violet-400"
+                        >
+                          Crear grupo
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-white/10 bg-slate-950/40 p-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                    Nuevo grupo
+                  </div>
+                  <div className="mt-1.5 grid gap-1.5 sm:grid-cols-3">
+                    <input
+                      value={nuevoGrupo.nombre}
+                      onChange={(e) => setNuevoGrupo((p) => ({ ...p, nombre: e.target.value }))}
+                      placeholder="Nombre (Familia Pérez)"
+                      className="rounded border border-white/10 bg-slate-950/60 px-2 py-1.5 text-[11px] text-white placeholder:text-slate-500"
+                    />
+                    <input
+                      value={nuevoGrupo.telefono}
+                      onChange={(e) => setNuevoGrupo((p) => ({ ...p, telefono: e.target.value }))}
+                      placeholder="Teléfono que paga"
+                      className="rounded border border-white/10 bg-slate-950/60 px-2 py-1.5 font-mono text-[11px] text-white placeholder:text-slate-500"
+                    />
+                    <input
+                      value={nuevoGrupo.monto}
+                      onChange={(e) => setNuevoGrupo((p) => ({ ...p, monto: e.target.value }))}
+                      placeholder="Monto fijo ($)"
+                      className="rounded border border-white/10 bg-slate-950/60 px-2 py-1.5 font-mono text-[11px] text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                  <input
+                    value={busquedaGrupo}
+                    onChange={(e) => setBusquedaGrupo(e.target.value)}
+                    placeholder="Buscar cliente para agregar…"
+                    className="mt-1.5 w-full rounded border border-white/10 bg-slate-950/60 px-2 py-1.5 text-[11px] text-white placeholder:text-slate-500"
+                  />
+                  <div className="mt-1.5 max-h-36 overflow-auto rounded border border-white/10">
+                    {clients
+                      .filter((c) => {
+                        const q = busquedaGrupo.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          String(c.name || '').toLowerCase().includes(q) ||
+                          String(c.ruc || '').includes(q)
+                        );
+                      })
+                      .slice(0, 40)
+                      .map((c) => {
+                        const ruc = String(c.ruc);
+                        const marcado = nuevoGrupo.miembros.includes(ruc);
+                        return (
+                          <label
+                            key={ruc}
+                            className="flex cursor-pointer items-center justify-between gap-2 border-b border-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/5"
+                          >
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={marcado}
+                                onChange={() =>
+                                  setNuevoGrupo((prev) => ({
+                                    ...prev,
+                                    miembros: marcado
+                                      ? prev.miembros.filter((r) => r !== ruc)
+                                      : [...prev.miembros, ruc],
+                                  }))
+                                }
+                              />
+                              {c.name}
+                            </span>
+                            <span className="font-mono text-[9px] text-slate-500">
+                              {ruc} · ${(honorariosDeCliente(c) || 0).toFixed(2)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <button
+                    onClick={() => void crearGrupoManual()}
+                    className="mt-2 rounded bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-violet-400"
+                  >
+                    Guardar grupo
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -1861,11 +2204,14 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                           )}
                           {(() => {
                             const grupo = grupoPagoDe(n);
-                            return grupo.length > 1 ? (
+                            if (grupo.length <= 1) return null;
+                            const monto = montoGrupoDe(n);
+                            return (
                               <span className="rounded bg-violet-500/15 px-2 py-0.5 text-[11px] font-bold text-violet-300">
-                                Acoplado: {grupo.length} cuentas
+                                Acoplado: {nombreGrupoDe(n)} · {grupo.length} cuentas
+                                {monto > 0 ? ` · $${monto.toFixed(2)}` : ''}
                               </span>
-                            ) : null;
+                            );
                           })()}
                         </div>
                         <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
@@ -1990,9 +2336,12 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                         className="mt-0.5"
                       />
                       <span>
-                        <strong>Pago acoplado</strong>: este teléfono es de{' '}
-                        {grupo.map((g) => g.name).join(' · ')} ({grupo.length} cuentas). Si está
-                        tildado, se marcan las {grupo.length} como pagadas de una.
+                        <strong>Pago acoplado</strong>:{' '}
+                        {nombreGrupoDe(pagoModal.nota) || 'este teléfono'} ({grupo.length} cuentas
+                        {montoGrupoDe(pagoModal.nota) > 0
+                          ? ` · $${montoGrupoDe(pagoModal.nota).toFixed(2)}`
+                          : ''}
+                        ). Si está tildado, se marcan las {grupo.length} como pagadas de una.
                       </span>
                     </label>
                   );
