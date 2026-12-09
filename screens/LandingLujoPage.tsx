@@ -566,10 +566,34 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
           .lujo-cobertura-grid > div { padding: 12px 14px !important; }
           .lujo-cobertura-desc { display: none; }
         }
+
+        /* ── Pulido responsive (PC / tablet / celular) ──────────────────── */
+        .lujo-root { -webkit-tap-highlight-color: transparent; }
+        .lujo-root h1, .lujo-root h2, .lujo-root h3 { text-wrap: balance; }
+        .lujo-root p { text-wrap: pretty; }
+        .lujo-root img, .lujo-root video { max-width: 100%; }
+        .lujo-root section[id] { scroll-margin-top: 96px; }
+        /* svh = alto real del móvil sin la barra del navegador; con fallback vh. */
+        .lujo-acto-sticky { height: 100vh; height: 100svh; }
+        .lujo-hero { min-height: 100vh; min-height: 100svh; }
+        /* En pantallas táctiles no hay hover: evitar que una tarjeta quede «levantada». */
+        @media (hover: none) {
+          .lujo-card:hover { translate: none; box-shadow: 0 18px 44px -28px rgba(0,0,0,0.85); }
+        }
+        @media (max-width: 767px) {
+          .lujo-root { font-size: 16px; }
+          .lujo-hero-parallax { transform: none !important; }
+        }
+        @media (min-width: 768px) and (max-width: 1039px) {
+          .lujo-root { font-size: 16.5px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .lujo-hero-parallax { transform: none !important; }
+        }
       `}</style>
 
       {/* ── HEADER: progress bar + desktop pill nav ─────────────────────── */}
-      <header style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 90, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '14px 16px 0', pointerEvents: 'none' }}>
+      <header style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 90, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: 'max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left))', pointerEvents: 'none' }}>
         <div style={{ width: '100%', maxWidth: 1160, height: 2, background: 'rgba(255,255,255,0.08)', borderRadius: 999, overflow: 'hidden', marginBottom: 12 }}>
           <div ref={progressRef} style={{ height: '100%', width: '0%', background: 'linear-gradient(90deg,#04B17B,#2B6AFF 55%,#2B6AFF)' }} />
         </div>
@@ -667,9 +691,9 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
         className="min-[1040px]:hidden flex"
         style={{
           position: 'fixed',
-          bottom: 14,
-          left: 14,
-          right: 14,
+          bottom: 'max(14px, env(safe-area-inset-bottom))',
+          left: 'max(14px, env(safe-area-inset-left))',
+          right: 'max(14px, env(safe-area-inset-right))',
           zIndex: 92,
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -746,7 +770,6 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
         // `height` keeps the exact same full-bleed look on every normal viewport (content is always
         // far shorter than 100vh, so the box still floors at 100vh) and only grows taller than the
         // viewport — instead of clipping — on the rare short/cramped one.
-        style={{ minHeight: '100vh' }}
         onPointerMove={(e) => {
           if (e.pointerType !== 'mouse') return;
           const r = e.currentTarget.getBoundingClientRect();
@@ -850,7 +873,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {/* ── ACTO I · BLINDAJE ────────────────────────────────────────────── */}
       <section id="blindaje" ref={registerAct('blindaje')} className="relative" style={{ height: '210vh' }}>
-        <div className="sticky top-0 h-screen overflow-hidden grid place-items-center">
+        <div className="lujo-acto-sticky sticky top-0 overflow-hidden grid place-items-center">
           <ActMedia
             video={`${MEDIA}act-escudo.mp4`}
             poster={`${MEDIA}poster-act-escudo.jpg`}
@@ -1044,7 +1067,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {activeTool === 'simulador' && (
         <ToolModal title="Simular tu declaración" tag="RIMPE 2026 · RÉGIMEN GENERAL" color="#2B6AFF" onClose={() => setActiveTool(null)}>
-          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 120px), 1fr))' }}>
             {(
               [
                 { id: 'comercial', label: 'Comercial / RIMPE' },
@@ -1172,7 +1195,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
               </p>
             </div>
           )}
-          <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 18 }}>
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))', marginTop: 18 }}>
             <button
               type="button"
               onClick={() => setPenaltyType('sin_ventas')}
@@ -1250,7 +1273,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {activeTool === 'calendario' && (
         <ToolModal title="Tu fecha límite en el SRI" tag="CALENDARIO POR 9NO DÍGITO" color="#04B17B" onClose={() => setActiveTool(null)}>
-          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
+          <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(46px, 1fr))' }}>
             {Array.from({ length: 10 }, (_, digit) => digit).map((digit) => (
               <button
                 key={digit}
@@ -1291,7 +1314,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {/* ── ACTO II · RESULTADOS ─────────────────────────────────────────── */}
       <section id="resultados" ref={registerAct('resultados')} className="relative" style={{ height: '210vh' }}>
-        <div className="sticky top-0 h-screen overflow-hidden grid place-items-center">
+        <div className="lujo-acto-sticky sticky top-0 overflow-hidden grid place-items-center">
           <ActMedia
             video={`${MEDIA}act-barras.mp4`}
             poster={`${MEDIA}poster-act-barras.jpg`}
@@ -1344,7 +1367,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {/* ── ACTO III · COBERTURA ─────────────────────────────────────────── */}
       <section id="cobertura" ref={registerAct('cobertura')} className="relative" style={{ height: '230vh' }}>
-        <div className="sticky top-0 h-screen overflow-hidden grid place-items-center">
+        <div className="lujo-acto-sticky sticky top-0 overflow-hidden grid place-items-center">
           <ActMedia
             video={`${MEDIA}act-red.mp4`}
             poster={`${MEDIA}poster-act-red.jpg`}
@@ -1383,7 +1406,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {/* ── ACTO IV · RAÍCES (AGRO) ──────────────────────────────────────── */}
       <section id="raices" ref={registerAct('raices')} className="relative" style={{ height: '210vh' }}>
-        <div className="sticky top-0 h-screen overflow-hidden grid place-items-center">
+        <div className="lujo-acto-sticky sticky top-0 overflow-hidden grid place-items-center">
           {/* El Ecuador desde El Oro: el mapa se dibuja y chispea con el scroll (MapaEcuador) */}
           <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse 55% 60% at 70% 52%, rgba(43,106,255,0.16), transparent 70%), radial-gradient(ellipse 30% 30% at 62% 70%, rgba(4,177,123,0.12), transparent 70%)' }} />
           <MapaEcuador
@@ -1432,7 +1455,7 @@ export const LandingLujoPage: React.FC<LandingLujoPageProps> = ({ onBack, onAdmi
 
       {/* ── INTERLUDIO CLARO · CRITERIO ──────────────────────────────────── */}
       <section id="criterio" ref={registerAct('criterio')} className="relative" style={{ height: '160vh', background: '#EEF3FB' }}>
-        <div className="sticky top-0 h-screen overflow-hidden grid place-items-center" style={{ background: '#EEF3FB' }}>
+        <div className="lujo-acto-sticky sticky top-0 overflow-hidden grid place-items-center" style={{ background: '#EEF3FB' }}>
           <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse 60% 55% at 70% 40%, rgba(43,106,255,0.30), transparent 68%)' }} />
           <div className="absolute top-0 left-0 right-0" style={{ height: 'clamp(140px,26vh,260px)', background: 'linear-gradient(to bottom, #020617, rgba(2,6,23,0.35) 45%, transparent)', opacity: 'calc(1 - min(1, var(--p,0) * 3))' }} />
           <div
