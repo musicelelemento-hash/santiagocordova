@@ -1339,6 +1339,49 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
                   <div className="mt-1 text-[10px] text-slate-500">
                     Sólo se encola lo que está en la vista actual: los filtros y la búsqueda también achican el lote.
                   </div>
+                  <div className="mt-2 grid max-w-md gap-1.5 sm:grid-cols-3">
+                    {[
+                      {
+                        label: 'Con PDF real',
+                        hechos: declaradosConPdf.length,
+                        color: 'bg-emerald-500',
+                      },
+                      {
+                        label: 'Avisados WA',
+                        hechos: declaradosConPdf.filter((f) => Boolean(f.avisoWhatsApp)).length,
+                        color: 'bg-sky-500',
+                      },
+                      {
+                        label: 'Entregados',
+                        hechos: declaradosConPdf.filter((f) =>
+                          Boolean(
+                            (f.avisoWhatsApp?.metadata as Record<string, unknown> | undefined)
+                              ?.entregadoEn,
+                          ),
+                        ).length,
+                        color: 'bg-violet-500',
+                      },
+                    ].map((b) => {
+                      const total = filasPeriodo.length || 1;
+                      const pct = Math.round((b.hechos / total) * 100);
+                      return (
+                        <div key={b.label}>
+                          <div className="flex justify-between text-[10px] text-slate-400">
+                            <span>{b.label}</span>
+                            <span className="font-mono">
+                              {b.hechos}/{filasPeriodo.length}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className={`h-full rounded-full ${b.color} transition-all`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button

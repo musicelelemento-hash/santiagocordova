@@ -1558,21 +1558,52 @@ ${resumirContextoCliente(cliente)}`;
   return humanizarRespuesta(fallback);
 }
 
+// ── Fotos de comprobantes: se guardan en disco para verlas en la web ──────
+const CARPETA_COMPROBANTES = path.resolve(__dirname, '../comprobantes_pagos');
+
+function guardarComprobanteEnDisco(buffer: Buffer, telefono: string, mime: string): string | null {
+  try {
+    if (!fs.existsSync(CARPETA_COMPROBANTES)) fs.mkdirSync(CARPETA_COMPROBANTES, { recursive: true });
+    const ext = /png/i.test(mime) ? 'png' : /webp/i.test(mime) ? 'webp' : 'jpg';
+    const sello = new Date().toISOString().replace(/[:.]/g, '-');
+    const tel = String(telefono || '').replace(/\D/g, '').slice(-10) || 'sin-telefono';
+    const nombre = `${sello}_${tel}.${ext}`;
+    fs.writeFileSync(path.join(CARPETA_COMPROBANTES, nombre), buffer);
+    return nombre;
+  } catch {
+    return null;
+  }
+}
+
+function montoDeTexto(texto: string): string {
+  const m =
+    String(texto || '').match(/(?:\$|USD)\s*([\d.,]+)/i) ||
+    String(texto || '').match(/([\d.,]+)\s*(?:USD|d[oó]lares)/i);
+  return m ? m[1] : '';
+}
+
 async function registrarAvisoDePago(
   cliente: ClienteLite | null,
   telefono: string,
-  detalle: string
+  detalle: string,
+  imagen?: string | null
 ): Promise<void> {
+  const tel = normalizarTelefonoEcuador(telefono);
   await supabase.from('notifications').insert({
     ruc: cliente?.ruc || 'SIN_RUC',
     cliente_nombre: cliente?.name || telefono,
     canal: 'nota',
     tipo: 'pago',
-    destinatario: normalizarTelefonoEcuador(telefono),
+    destinatario: tel,
     asunto: 'Aviso de pago recibido por WhatsApp',
     cuerpo: detalle.slice(0, 900),
     estado: 'pendiente',
-    metadata: { source: 'whatsapp_bot_qr', telefono: normalizarTelefonoEcuador(telefono) },
+    metadata: {
+      source: 'whatsapp_bot_qr',
+      telefono: tel,
+      imagen: imagen || null,
+      monto: montoDeTexto(detalle) || null,
+    },
   });
 }
 
@@ -3135,10 +3166,13 @@ async function iniciarWhatsApp(): Promise<void> {
       // que Santiago vea el comprobante en la bandeja de pagos y lo marque
       // como cancelado, sin que el bot conteste.
       let detallePagoVision: string | null = null;
+      let imagenComprobante: string | null = null;
       if (esImagen) {
         try {
           const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
           const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
+          // La foto se guarda para poder verla en la web al marcar el pago.
+          imagenComprobante = guardarComprobanteEnDisco(buf, telefono || jidBase, mime);
           const analisis = await analizarComprobanteBancario(buf, mime);
           if (analisis && analisis !== 'NO_ES_PAGO') {
             detallePagoVision = analisis;
@@ -3166,7 +3200,8 @@ async function iniciarWhatsApp(): Promise<void> {
           await registrarAvisoDePago(
             cliente,
             telefono || jidBase,
-            `[Modo silencioso] ${detalle}`
+            `[Modo silencioso] ${detalle}`,
+            imagenComprobante
           ).catch(() => {});
           console.log(
             `🧾 [SILENCIO] ${jid}: comprobante registrado como aviso de pago (SIN responder).`
@@ -3283,7 +3318,7 @@ async function iniciarWhatsApp(): Promise<void> {
           : esImagen
           ? `[Imagen recibida] ${texto || 'Posible comprobante de pago'}`
           : texto;
-        await registrarAvisoDePago(cliente, telefono || jidBase, detalleFinal).catch(() => {});
+        await registrarAvisoDePago(cliente, telefono || jidBase, detalleFinal, imagenComprobante).catch(() => {});
         const respPago =
           `¡Gracias${cliente?.name ? ` ${cliente.name}` : ''}! Ya lo recibí, lo verifico y te confirmo en un rato.`;
         await enviarSeguro(sock, jid, { text: respPago });
@@ -3405,6 +3440,33 @@ http
         emailConfigurado: Boolean(RESEND_API_KEY),
         chats: conversaciones.size,
       });
+      return;
+    }
+
+    // ── Ver la foto de un comprobante de pago guardado ───────────────────
+    if (req.method === 'GET' && ruta.pathname.startsWith('/comprobantes/')) {
+      try {
+        const archivo = decodeURIComponent(ruta.pathname.replace('/comprobantes/', ''));
+        if (!/^[A-Za-z0-9._-]+$/.test(archivo)) {
+          responder(400, { ok: false, error: 'Nombre inválido' });
+          return;
+        }
+        const rutaArchivo = path.join(CARPETA_COMPROBANTES, archivo);
+        if (!fs.existsSync(rutaArchivo)) {
+          responder(404, { ok: false, error: 'No está' });
+          return;
+        }
+        const ext = path.extname(archivo).toLowerCase();
+        const tipo = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        res.writeHead(200, {
+          ...cabecerasCors,
+          'Content-Type': tipo,
+          'Cache-Control': 'no-store',
+        });
+        res.end(fs.readFileSync(rutaArchivo));
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
       return;
     }
 

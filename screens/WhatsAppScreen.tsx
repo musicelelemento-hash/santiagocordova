@@ -108,7 +108,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [datosPago, setDatosPago] = useState(DATOS_PAGO_DEFAULT);
   const [guardandoPlantilla, setGuardandoPlantilla] = useState(false);
   const [contactos, setContactos] = useState<
-    Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string }>
+    Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string; relacion?: string }>
   >({});
   const [respuestaPago, setRespuestaPago] = useState(RESPUESTA_PAGO_DEFAULT);
   const [guardandoRespuestaPago, setGuardandoRespuestaPago] = useState(false);
@@ -129,6 +129,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [encolandoTodos, setEncolandoTodos] = useState(false);
   const [minutosControl, setMinutosControl] = useState(60);
   const [tickChats, setTickChats] = useState(0);
+  const [filtroRelacion, setFiltroRelacion] = useState<
+    'todos' | 'mensual' | 'semestral' | 'familiar' | 'amigo'
+  >('todos');
   const [baseBotOk, setBaseBotOk] = useState(BOT_LOCAL_URL);
   const [aprendizaje, setAprendizaje] = useState<{
     perfil?: {
@@ -200,6 +203,18 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     [conversaciones, chatActivo],
   );
 
+  /** Filtro por relación: separa clientes mensuales/semestrales de familia/amigos. */
+  const conversacionesFiltradas = useMemo(() => {
+    if (filtroRelacion === 'todos') return conversaciones;
+    return conversaciones.filter((c) => {
+      const rel = String(contactos[c.jid]?.relacion || '').toLowerCase();
+      const etiqueta = String(contactos[c.jid]?.etiqueta || '').toLowerCase();
+      if (filtroRelacion === 'familiar') return rel === 'familiar' || /famili/.test(etiqueta);
+      if (filtroRelacion === 'amigo') return rel === 'amigo' || /amig/.test(etiqueta);
+      return rel === filtroRelacion;
+    });
+  }, [conversaciones, contactos, filtroRelacion]);
+
   const nombreDeChat = (c: Conversacion): string =>
     c.nombre || c.telefono || String(c.jid).split('@')[0] || 'Chat';
 
@@ -262,6 +277,28 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       });
     } catch {
       setFeedback('No se pudo guardar la clasificación del contacto.');
+      setTimeout(() => setFeedback(null), 3000);
+    }
+  };
+
+  /** Relación del contacto (mensual/semestral/familiar/amigo…). */
+  const guardarRelacionContacto = async (jid: string, relacion: string) => {
+    const prev = contactos[jid] || {};
+    const siguiente = { ...prev };
+    if (relacion) siguiente.relacion = relacion;
+    else delete siguiente.relacion;
+    const siguientes = { ...contactos };
+    if (!siguiente.modo && !siguiente.etiqueta && !siguiente.relacion) delete siguientes[jid];
+    else siguientes[jid] = siguiente;
+    setContactos(siguientes);
+    try {
+      await supabase.from('files').upsert({
+        id: CONTACTOS_DOC_ID,
+        content: JSON.stringify(siguientes),
+        updated_at: new Date().toISOString(),
+      });
+    } catch {
+      setFeedback('No se pudo guardar la relación del contacto.');
       setTimeout(() => setFeedback(null), 3000);
     }
   };
@@ -359,7 +396,12 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
               ? JSON.parse(contactosDoc.content)
               : contactosDoc.content;
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            setContactos(parsed as Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string }>);
+            setContactos(
+              parsed as Record<
+                string,
+                { modo?: 'auto' | 'manual'; etiqueta?: string; relacion?: string }
+              >,
+            );
           }
         } catch {
           // Sin clasificación guardada
@@ -615,6 +657,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       periodo,
       filas,
       notificados: filas.filter((f) => f.estado !== 'sin_aviso').length,
+      entregados: filas.filter((f) => f.estado === 'entregada').length,
+      conPdf: filas.filter((f) => f.pdfUrls.length > 0).length,
       sinTelefono: filas.filter((f) => !f.tel).length,
       pendientes: filas.filter((f) => f.estado === 'sin_aviso' && f.tel).length,
     };
@@ -891,13 +935,13 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     }
   };
 
-  const confirmarPago = async (tambienResponder: boolean) => {
+  const ejecutarPago = async (modo: 'pagar' | 'pagar_responder' | 'revisar') => {
     const modal = pagoModal;
     if (!modal) return;
     setBusyId(modal.nota.id);
     try {
       let marcada = false;
-      if (modal.client) {
+      if (modo !== 'revisar' && modal.client) {
         const decl = pendientesDeCobro(modal.client).find(
           (d) =>
             `${String(d.period || '')}|${String((d as unknown as { type?: string }).type || 'IVA')}` ===
@@ -909,12 +953,14 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         }
       }
       let respondido = false;
-      if (tambienResponder) respondido = await enviarAckDePago(modal.nota);
+      if (modo === 'pagar_responder') respondido = await enviarAckDePago(modal.nota);
       else await actualizarEstado(modal.nota.id, 'enviado');
       setFeedback(
-        marcada
-          ? `Pago marcado: ${modal.client?.name}${respondido ? ' · respuesta enviada' : ''}.`
-          : 'Aviso marcado como revisado.',
+        modo === 'revisar'
+          ? 'Aviso marcado como revisado (sin tocar el pago).'
+          : `Pago marcado${marcada ? `: ${modal.client?.name}` : ''}${
+              respondido ? ' · respuesta enviada' : ' (sin respuesta)'
+            }.`,
       );
       setTimeout(() => setFeedback(null), 4500);
       setPagoModal(null);
@@ -974,6 +1020,32 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                 <strong>{avisosPeriodo.pendientes}</strong> · Sin teléfono:{' '}
                 <strong>{avisosPeriodo.sinTelefono}</strong>
               </p>
+              <div className="mt-2 grid gap-1.5 sm:grid-cols-3">
+                {[
+                  { label: 'Con PDF real', hechos: avisosPeriodo.conPdf, color: 'bg-emerald-500' },
+                  { label: 'Notificados', hechos: avisosPeriodo.notificados, color: 'bg-sky-500' },
+                  { label: 'Entregados', hechos: avisosPeriodo.entregados, color: 'bg-violet-500' },
+                ].map((b) => {
+                  const total = avisosPeriodo.filas.length || 1;
+                  const pct = Math.round((b.hechos / total) * 100);
+                  return (
+                    <div key={b.label}>
+                      <div className="flex justify-between text-[10px] text-slate-300">
+                        <span>{b.label}</span>
+                        <span className="font-mono">
+                          {b.hechos}/{avisosPeriodo.filas.length}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full rounded-full ${b.color} transition-all`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {avisosPeriodo.pendientes > 0 && (
@@ -1130,9 +1202,35 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             bot responda), aparecen acá para que puedas intervenir.
           </p>
         ) : (
-          <div className="mt-3 grid gap-3 md:grid-cols-[240px_1fr]">
+          <>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {[
+                ['todos', 'Todos'],
+                ['mensual', 'Clientes mensuales'],
+                ['semestral', 'Semestrales'],
+                ['familiar', 'Familia'],
+                ['amigo', 'Amigos'],
+              ].map(([val, lbl]) => (
+                <button
+                  key={val}
+                  onClick={() =>
+                    setFiltroRelacion(
+                      val as 'todos' | 'mensual' | 'semestral' | 'familiar' | 'amigo',
+                    )
+                  }
+                  className={`rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                    filtroRelacion === val
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          <div className="mt-2 grid gap-3 md:grid-cols-[240px_1fr]">
             <div className="max-h-72 overflow-auto rounded-xl border border-white/10 bg-slate-950/40">
-              {conversaciones.map((c) => {
+              {conversacionesFiltradas.map((c) => {
                 const esperando = Boolean(
                   c.controlHasta && c.controlHasta > Date.now(),
                 );
@@ -1152,6 +1250,11 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                         {contactos[c.jid]?.etiqueta && (
                           <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-1 py-0.5 text-[8px] font-bold uppercase text-slate-400">
                             {contactos[c.jid].etiqueta}
+                          </span>
+                        )}
+                        {contactos[c.jid]?.relacion && (
+                          <span className="shrink-0 rounded-full border border-violet-500/30 bg-violet-500/10 px-1 py-0.5 text-[8px] font-bold uppercase text-violet-300">
+                            {contactos[c.jid].relacion}
                           </span>
                         )}
                       </span>
@@ -1199,6 +1302,22 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                         <option value="">Automático (interruptor general)</option>
                         <option value="auto">Bot siempre responde</option>
                         <option value="manual">Solo yo (el bot no responde)</option>
+                      </select>
+                      <select
+                        value={contactos[chatVisible.jid]?.relacion || ''}
+                        onChange={(e) =>
+                          void guardarRelacionContacto(chatVisible.jid, e.target.value)
+                        }
+                        className="rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-200"
+                        title="Relación: separa clientes de familia/amigos"
+                      >
+                        <option value="">Sin clasificar</option>
+                        <option value="mensual">Cliente mensual</option>
+                        <option value="semestral">Cliente semestral</option>
+                        <option value="familiar">Familiar</option>
+                        <option value="amigo">Amigo</option>
+                        <option value="proveedor">Proveedor</option>
+                        <option value="otro">Otro</option>
                       </select>
                       <input
                         key={`tag-${chatVisible.jid}-${contactos[chatVisible.jid]?.etiqueta || ''}`}
@@ -1275,6 +1394,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
               </div>
             )}
           </div>
+          </>
         )}
       </div>
 
@@ -1722,6 +1842,26 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                         <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
                           {n.cuerpo}
                         </p>
+                        {(() => {
+                          const imagen = (n.metadata as Record<string, unknown> | undefined)?.imagen;
+                          if (typeof imagen !== 'string' || !imagen) return null;
+                          const src = `${baseBotOk}/comprobantes/${encodeURIComponent(imagen)}`;
+                          return (
+                            <a
+                              href={src}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-2 inline-block"
+                              title="Ver la foto del comprobante"
+                            >
+                              <img
+                                src={src}
+                                alt="Comprobante de pago"
+                                className="h-20 w-20 rounded-lg border border-white/10 object-cover hover:border-emerald-400/50"
+                              />
+                            </a>
+                          );
+                        })()}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {n.estado === 'pendiente' && (
@@ -1793,6 +1933,21 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                   Revisá el comprobante y elegí qué se está cancelando. Se marca como pagado con la
                   misma regla que Cobranza (no convierte en “Pagada” una declaración que no se hizo).
                 </p>
+                {(() => {
+                  const imagen = (pagoModal.nota.metadata as Record<string, unknown> | undefined)
+                    ?.imagen;
+                  if (typeof imagen !== 'string' || !imagen) return null;
+                  const src = `${baseBotOk}/comprobantes/${encodeURIComponent(imagen)}`;
+                  return (
+                    <a href={src} target="_blank" rel="noreferrer" className="mt-2 block">
+                      <img
+                        src={src}
+                        alt="Comprobante de pago"
+                        className="max-h-48 w-auto rounded-lg border border-white/10 object-contain"
+                      />
+                    </a>
+                  );
+                })()}
 
                 {pagoModal.client ? (
                   pendientesDeCobro(pagoModal.client).length > 0 ? (
@@ -1841,14 +1996,21 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
 
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
                   <button
-                    onClick={() => void confirmarPago(false)}
+                    onClick={() => void ejecutarPago('revisar')}
                     disabled={busyId === pagoModal.nota.id}
                     className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
                   >
-                    Marcar revisado
+                    Solo revisado
                   </button>
                   <button
-                    onClick={() => void confirmarPago(true)}
+                    onClick={() => void ejecutarPago('pagar')}
+                    disabled={busyId === pagoModal.nota.id}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                  >
+                    Marcar pagado (sin responder)
+                  </button>
+                  <button
+                    onClick={() => void ejecutarPago('pagar_responder')}
                     disabled={busyId === pagoModal.nota.id}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
                   >
