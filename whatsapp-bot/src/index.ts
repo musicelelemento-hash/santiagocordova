@@ -54,7 +54,14 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   process.exit(1);
 }
 
-const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY);
+// Todas las consultas a Supabase con tope de 12 s: sin esto, un «upstream
+// request timeout» deja la app colgada esperando (y la pantalla de teléfonos
+// parecía colgada/borrada). Si falla, cada flujo decide reintentar o encolar.
+const fetchConTimeout: typeof fetch = (entrada, opciones) =>
+  fetch(entrada, { ...(opciones || {}), signal: AbortSignal.timeout(12_000) } as RequestInit);
+const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: fetchConTimeout },
+});
 const logger = pino({ level: process.env.BAILEYS_DEBUG === '1' ? 'debug' : 'silent' });
 const ultimoReplyPorChat = new Map<string, number>();
 const mensajesEnviadosPorBot = new Set<string>();
@@ -262,13 +269,15 @@ type ConfigBot = {
 let cacheConfigBot: { valor: ConfigBot; ts: number } | null = null;
 
 async function leerConfigBot(force = false): Promise<ConfigBot> {
-  if (!force && cacheConfigBot && Date.now() - cacheConfigBot.ts < 15_000) {
+  if (!force && cacheConfigBot && Date.now() - cacheConfigBot.ts < 5_000) {
     return cacheConfigBot.valor;
   }
   let valor: ConfigBot = {
     autoEnviarDesdeExtension: false,
     pausaEnvios: false,
-    respuestasAutomaticas: true,
+    // Por defecto el bot NO contesta: sólo escucha y registra comprobantes.
+    // Se enciende a propósito desde la web (BOT ON) o con `!respuestas on`.
+    respuestasAutomaticas: false,
   };
   try {
     const { data } = await supabase
@@ -282,16 +291,135 @@ async function leerConfigBot(force = false): Promise<ConfigBot> {
       valor = {
         autoEnviarDesdeExtension: Boolean(parsed?.autoEnviarDesdeExtension),
         pausaEnvios: Boolean(parsed?.pausaEnvios),
-        // Si la clave no existe (config vieja), se asume encendido.
-        respuestasAutomaticas: parsed?.respuestasAutomaticas !== false,
+        // Sólo se considera encendido si está explícito en `true`.
+        respuestasAutomaticas: parsed?.respuestasAutomaticas === true,
       };
     }
   } catch {
-    // Default seguro
+    // Default seguro: en silencio
   }
   cacheConfigBot = { valor, ts: Date.now() };
   return valor;
 }
+
+// ── Teléfonos en cola local (si Supabase falla, no se pierde nada) ────────
+// Mientras el usuario carga teléfonos, Supabase puede responder timeout: el
+// número se guarda acá y se reintenta cada minuto hasta que entre.
+const ARCHIVO_TELS_PENDIENTES = path.resolve(__dirname, '../telefonos_pendientes.json');
+type TelefonoPendiente = { ruc: string; telefono: string; desde: number };
+let telefonosPendientes: TelefonoPendiente[] = [];
+
+function cargarTelefonosPendientes(): void {
+  try {
+    if (!fs.existsSync(ARCHIVO_TELS_PENDIENTES)) return;
+    const raw = JSON.parse(fs.readFileSync(ARCHIVO_TELS_PENDIENTES, 'utf8'));
+    if (Array.isArray(raw)) {
+      telefonosPendientes = raw.filter(
+        (p: any) => p && String(p.ruc || '').length === 13 && String(p.telefono || '').length >= 9
+      );
+    }
+  } catch {
+    telefonosPendientes = [];
+  }
+}
+
+function guardarTelefonosPendientes(): void {
+  try {
+    fs.writeFileSync(
+      ARCHIVO_TELS_PENDIENTES,
+      JSON.stringify(telefonosPendientes),
+      'utf8'
+    );
+  } catch {
+    /* sin disco: queda en memoria */
+  }
+}
+
+async function escribirTelefonoEnSupabase(
+  ruc: string,
+  telefono: string
+): Promise<{ ok: boolean; phones: string[]; error?: string }> {
+  const local =
+    telefono.length === 12 && telefono.startsWith('593') ? `0${telefono.slice(3)}` : telefono;
+  let ultimoError = '';
+  // Un solo intento acotado (12 s): si Supabase está caído, el número va a la
+  // cola local y se reintenta en segundo plano cada minuto. Así la pantalla no
+  // queda esperando y no se pierde lo cargado.
+  {
+    try {
+      const { data: cli, error } = await supabase
+        .from('clients')
+        .select('id,phones')
+        .eq('ruc', ruc)
+        .maybeSingle();
+      if (error || !cli) {
+        ultimoError = error?.message || 'cliente no encontrado';
+      } else {
+        const actuales = Array.isArray((cli as any).phones)
+          ? ((cli as any).phones as string[]).filter(
+              (p) => String(p || '').replace(/\D/g, '').length >= 9
+            )
+          : [];
+        const phones = Array.from(new Set([...actuales, local]));
+        const { error: errorUpdate } = await supabase
+          .from('clients')
+          .update({ phones })
+          .eq('id', (cli as any).id);
+        if (!errorUpdate) return { ok: true, phones };
+        ultimoError = errorUpdate.message;
+      }
+    } catch (e: any) {
+      ultimoError = String(e?.message || e);
+    }
+  }
+  return { ok: false, phones: [], error: ultimoError };
+}
+
+/** Guarda el teléfono; si Supabase falla queda en la cola local y se reintenta. */
+async function guardarTelefonoCliente(
+  ruc: string,
+  telefono: string
+): Promise<{ ok: boolean; phones: string[]; pendiente?: boolean; error?: string }> {
+  const res = await escribirTelefonoEnSupabase(ruc, telefono);
+  if (res.ok) {
+    telefonosPendientes = telefonosPendientes.filter((p) => p.ruc !== ruc);
+    guardarTelefonosPendientes();
+    return res;
+  }
+  const local =
+    telefono.length === 12 && telefono.startsWith('593') ? `0${telefono.slice(3)}` : telefono;
+  if (!telefonosPendientes.some((p) => p.ruc === ruc && p.telefono === local)) {
+    telefonosPendientes.push({ ruc, telefono: local, desde: Date.now() });
+    guardarTelefonosPendientes();
+  }
+  console.warn(
+    `📞 [CLIENTE] No se pudo guardar ${ruc} ahora (${res.error}); queda en cola local.`
+  );
+  return { ok: true, phones: [local], pendiente: true };
+}
+
+async function reintentarTelefonosPendientes(): Promise<void> {
+  if (!telefonosPendientes.length) return;
+  const copia = [...telefonosPendientes];
+  let guardados = 0;
+  for (const p of copia) {
+    const res = await escribirTelefonoEnSupabase(p.ruc, p.telefono);
+    if (res.ok) {
+      telefonosPendientes = telefonosPendientes.filter(
+        (x) => !(x.ruc === p.ruc && x.telefono === p.telefono)
+      );
+      guardados++;
+      if (typeof guardarTelefonosPendientes === 'function') {
+        guardarTelefonosPendientes();
+      }
+    }
+  }
+  if (guardados) {
+    console.log(`📞 [CLIENTE] ${guardados} teléfono(s) en cola local guardados en la ficha.`);
+  }
+}
+
+cargarTelefonosPendientes();
 
 async function guardarConfigBot(parcial: {
   autoEnviarDesdeExtension?: boolean;
@@ -343,6 +471,32 @@ async function leerModosContacto(force = false): Promise<Record<string, ModoCont
   return valor;
 }
 
+// ── Interruptor local de respuestas (no depende de Supabase) ─────────────
+// Archivo respuestas_off.json: { off: true } = bot en silencio, pase lo que
+// pase con la nube. La web lo cambia por POST /config/respuestas.
+const ARCHIVO_RESPUESTAS = path.resolve(__dirname, '../respuestas_off.json');
+let overrideRespuestasOff: boolean | null = null;
+
+function cargarOverrideRespuestas(): void {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ARCHIVO_RESPUESTAS, 'utf8'));
+    if (typeof raw?.off === 'boolean') overrideRespuestasOff = raw.off;
+  } catch {
+    overrideRespuestasOff = null;
+  }
+}
+
+function guardarOverrideRespuestas(off: boolean): void {
+  overrideRespuestasOff = off;
+  try {
+    fs.writeFileSync(ARCHIVO_RESPUESTAS, JSON.stringify({ off }), 'utf8');
+  } catch {
+    /* sin disco: queda en memoria */
+  }
+}
+
+cargarOverrideRespuestas();
+
 /** ¿El bot debe contestar solo en este chat? (global + clasificación). */
 async function respuestasHabilitadasEnChat(
   jid: string,
@@ -360,9 +514,17 @@ async function respuestasHabilitadasEnChat(
   }
   if (modo?.modo === 'auto') return { habilitado: true, motivo: 'contacto: auto' };
   if (modo?.modo === 'manual') return { habilitado: false, motivo: 'contacto: solo yo' };
+  // El archivo local manda sobre la config de la nube (así el apagado es
+  // inmediato aunque Supabase esté caído).
+  if (overrideRespuestasOff !== null) {
+    return {
+      habilitado: !overrideRespuestasOff,
+      motivo: overrideRespuestasOff ? 'local: apagado' : 'local: encendido',
+    };
+  }
   return {
-    habilitado: cfg.respuestasAutomaticas !== false,
-    motivo: cfg.respuestasAutomaticas !== false ? 'global: on' : 'global: off',
+    habilitado: cfg.respuestasAutomaticas === true,
+    motivo: cfg.respuestasAutomaticas === true ? 'global: on' : 'global: off',
   };
 }
 
@@ -939,24 +1101,20 @@ function listarChats() {
 }
 
 async function leerCuerpoJson(req: http.IncomingMessage): Promise<any> {
-  return new Promise((resolve, reject) => {
-    let cuerpo = '';
-    req.on('data', (trozo) => {
-      cuerpo += trozo;
-      if (cuerpo.length > 30_000) {
-        reject(new Error('cuerpo demasiado grande'));
-        req.destroy();
-      }
-    });
-    req.on('end', () => {
-      try {
-        resolve(cuerpo ? JSON.parse(cuerpo) : {});
-      } catch {
-        reject(new Error('JSON inválido'));
-      }
-    });
-    req.on('error', reject);
-  });
+  let cuerpo = '';
+  for await (const trozo of req) {
+    cuerpo += trozo;
+    if (cuerpo.length > 30_000) throw new Error('cuerpo demasiado grande');
+  }
+  if (!cuerpo) return {};
+  try {
+    return JSON.parse(cuerpo);
+  } catch {
+    console.warn(
+      `⚠️ [HTTP] JSON inválido (${cuerpo.length} bytes): ${cuerpo.slice(0, 120)}`
+    );
+    throw new Error('JSON inválido');
+  }
 }
 
 async function enviarSeguro(
@@ -2434,12 +2592,48 @@ async function iniciarWhatsApp(): Promise<void> {
         continue;
       }
 
+      // ── Lectura de comprobantes de pago (imagen) ─────────────────────────
+      // Se hace SIEMPRE, incluso con las respuestas apagadas: el objetivo es
+      // que Santiago vea el comprobante en la bandeja de pagos y lo marque
+      // como cancelado, sin que el bot conteste.
+      let detallePagoVision: string | null = null;
+      if (esImagen) {
+        try {
+          const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+          const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
+          const analisis = await analizarComprobanteBancario(buf, mime);
+          if (analisis && analisis !== 'NO_ES_PAGO') {
+            detallePagoVision = analisis;
+          }
+          console.log(
+            `🧾 [VISION] ${jid}: imagen leída (${detallePagoVision ? 'comprobante de pago' : 'no es pago'}).`
+          );
+        } catch {
+          // Si falla la descarga de imagen, igual se registra el aviso abajo.
+        }
+      }
+
       // ── ¿Este chat tiene respuestas automáticas? ─────────────────────────
       // Interruptor general (web o `!respuestas off`) + clasificación del
       // contacto (familia/amigos = «solo yo»). Si está apagado, el mensaje
-      // queda en la bandeja y NO se contesta nada.
+      // queda en la bandeja y NO se contesta nada (salvo guardar el comprobante).
       const permisoRespuestas = await respuestasHabilitadasEnChat(jid, telefono);
       if (!permisoRespuestas.habilitado) {
+        if (esImagen || esDocumento) {
+          const detalle =
+            detallePagoVision ||
+            (esImagen
+              ? '[Imagen recibida] Posible comprobante de pago'
+              : '[Documento recibido] Posible comprobante de pago');
+          await registrarAvisoDePago(
+            cliente,
+            telefono || jidBase,
+            `[Modo silencioso] ${detalle}`
+          ).catch(() => {});
+          console.log(
+            `🧾 [SILENCIO] ${jid}: comprobante registrado como aviso de pago (SIN responder).`
+          );
+        }
         console.log(
           `🔇 [RESPUESTAS] ${jid}: no se contesta (${permisoRespuestas.motivo}). Queda en la bandeja.`
         );
@@ -2494,21 +2688,8 @@ async function iniciarWhatsApp(): Promise<void> {
         await crearTareaDesdeWhatsApp(cliente, titulo, texto).catch(() => {});
       }
 
-      // Lectura de foto de comprobante bancario o aviso de pago (también de
-      // desconocidos: si alguien manda un comprobante, se registra igual).
-      let detallePagoVision: string | null = null;
-      if (esImagen) {
-        try {
-          const buf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
-          const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
-          const analisis = await analizarComprobanteBancario(buf, mime);
-          if (analisis && analisis !== 'NO_ES_PAGO') {
-            detallePagoVision = analisis;
-          }
-        } catch {
-          // Si falla la descarga de imagen, igual registramos el aviso
-        }
-      }
+      // (La lectura de la foto de comprobante ya se hizo arriba, antes del
+      // interruptor de respuestas, para que no se pierda en modo silencioso.)
 
       // Consulta de cuánto pagar o dónde depositar: los datos van SÓLO si los
       // piden (el aviso mensual ya no viene cargado con bancos ni valores).
@@ -2710,8 +2891,7 @@ http
       return;
     }
 
-    if (req.method === 'POST' && ruta.pathname === '/chats/control') {
-      try {
+    if (req.method === 'POST' && ruta.pathname === '/chats/control') {      try {
         const cuerpo = await leerCuerpoJson(req);
         const jid =
           String(cuerpo?.jid || '').trim() ||
@@ -2737,6 +2917,77 @@ http
       return;
     }
 
+    // Consulta rápida del teléfono de un cliente (para verificar guardados).
+    if (req.method === 'GET' && ruta.pathname === '/clientes/telefono') {
+      const ruc = String(ruta.searchParams.get('ruc') || '').replace(/\D/g, '');
+      if (ruc.length !== 13) {
+        responder(400, { ok: false, error: 'RUC inválido.' });
+        return;
+      }
+      const { data: cli, error } = await supabase
+        .from('clients')
+        .select('ruc,name,phones')
+        .eq('ruc', ruc)
+        .maybeSingle();
+      if (error || !cli) {
+        responder(404, {
+          ok: false,
+          error: error?.message || 'Cliente no encontrado.',
+        });
+        return;
+      }
+      responder(200, { ok: true, cliente: cli });
+      return;
+    }
+
+    // ── Encender / apagar respuestas (interruptor local, sin Supabase) ───
+    if (req.method === 'POST' && ruta.pathname === '/config/respuestas') {
+      try {
+        const cuerpo = await leerCuerpoJson(req);
+        const on = cuerpo?.on === true;
+        guardarOverrideRespuestas(!on);
+        guardarConfigBot({ respuestasAutomaticas: on }).catch(() => {});
+        console.log(`🔁 [CONFIG] Respuestas automáticas ${on ? 'ENCENDIDAS' : 'APAGADAS'} (local).`);
+        responder(200, { ok: true, respuestasAutomaticas: on });
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+
+    // ── Guardar teléfono en la ficha (sin enviar nada) ───────────────────
+    // Lo usa Notificaciones → «Solo teléfono». Va por acá y no por la web
+    // porque el bot tiene service key y no depende de la RLS de Supabase.
+    if (req.method === 'POST' && ruta.pathname === '/clientes/telefono') {
+      try {
+        const cuerpo = await leerCuerpoJson(req);
+        const ruc = String(cuerpo?.ruc || '').replace(/\D/g, '');
+        const tel = String(cuerpo?.telefono || '').replace(/\D/g, '');
+        if (ruc.length !== 13 || tel.length < 9) {
+          responder(400, { ok: false, error: 'RUC o teléfono inválidos.' });
+          return;
+        }
+        // Sin pre-consulta acá: guardarTelefonoCliente resuelve el cliente y,
+        // si Supabase no responde, deja el número en la cola local sin perderlo.
+        const resultado = await guardarTelefonoCliente(ruc, tel);
+        if (!resultado.ok) {
+          responder(500, { ok: false, error: resultado.error || 'error' });
+          return;
+        }
+        console.log(
+          `📞 [CLIENTE] Teléfono guardado para ${ruc}${resultado.pendiente ? ' (en cola local, Supabase no respondió)' : ''}.`
+        );
+        responder(200, {
+          ok: true,
+          phones: resultado.phones,
+          pendiente: Boolean(resultado.pendiente),
+        });
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+
     responder(404, { ok: false, error: 'Not found' });
   })
   .listen(PORT, () => {
@@ -2748,6 +2999,8 @@ void iniciarWhatsApp();
 setInterval(() => void procesarColaWhatsApp(), INTERVALO_COLA_MS);
 setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
 setInterval(() => void reconciliarDeclaracionesAVisos(), 2 * 60_000);
+// Reintenta los teléfonos que quedaron en cola local por timeout de Supabase.
+setInterval(() => void reintentarTelefonosPendientes(), 60_000);
 setInterval(async () => {
   await comprobarResend();
   await publicarEstadoCanales();

@@ -9,3 +9,5 @@ auth_info.*
 *.log
 *.log.*
 conversaciones.json
+telefonos_pendientes.json
+respuestas_off.json
