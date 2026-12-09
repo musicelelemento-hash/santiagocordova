@@ -2485,6 +2485,16 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     };
     const porClave = new Map<string, Candidato>();
 
+    // Sólo se avisa automáticamente de los últimos 3 meses. Antes, un cliente
+    // sin comprobantes recientes hacía que el bot tomara un PDF de hace meses
+    // (pasó: se envió un comprobante de 2025-11 a Moscoso Galarza).
+    const limiteFecha = new Date();
+    limiteFecha.setDate(1);
+    limiteFecha.setMonth(limiteFecha.getMonth() - 2);
+    const limitePeriodo = `${limiteFecha.getFullYear()}-${String(
+      limiteFecha.getMonth() + 1
+    ).padStart(2, '0')}`;
+
     const agregar = (cliente: any, decl: any, tipo: string): void => {
       if (!cliente) return;
       const periodo = String(decl?.period || '').trim();
@@ -2502,6 +2512,8 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
       // Se agrupa por RUC + período base: así la declaración de IVA, la de ICE y
       // el anexo ICE del mismo mes salen en UN solo aviso (Guido Chávez).
       const base = clavePeriodo(periodo);
+      if (!/^\d{4}-\d{2}$/.test(base)) return;
+      if (base < limitePeriodo) return;
       const clave = `${cliente.ruc}|${base}`;
       const previo = porClave.get(clave);
       const cand: Candidato = previo || {
