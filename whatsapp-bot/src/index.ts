@@ -722,6 +722,33 @@ function pdfDesdeDataUri(valor: string): Buffer | null {
   }
 }
 
+/**
+ * Algunos comprobantes viven en el bucket privado `sri_proofs` de Supabase y la
+ * URL «pública» responde 400. Con la service key se genera una URL firmada y se
+ * baja igual. Sin esto, esos avisos quedaban sin PDF (Guido ICE/anexo, Vimarbo ATS).
+ */
+async function bajarPdfDeSupabaseStorage(url: string): Promise<Buffer | null> {
+  try {
+    const m = String(url || '').match(
+      /\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/([^?#]+)/
+    );
+    if (!m) return null;
+    const bucket = decodeURIComponent(m[1]);
+    const ruta = decodeURIComponent(m[2]);
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(ruta, 600);
+    if (error || !data?.signedUrl) return null;
+    const res = await fetch(data.signedUrl, { signal: AbortSignal.timeout(25_000) });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 1000 || buf.subarray(0, 4).toString('latin1') !== '%PDF') return null;
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
 async function bajarPdfPorUrl(url: string): Promise<Buffer | null> {
   const limpia = String(url || '').trim();
   if (!limpia) return null;
@@ -734,14 +761,18 @@ async function bajarPdfPorUrl(url: string): Promise<Buffer | null> {
       headers['X-Custom-Auth'] = R2_AUTH_KEY;
     }
     const res = await fetch(limpia, { headers });
-    if (!res.ok) return null;
+    if (!res.ok) return await bajarPdfDeSupabaseStorage(limpia);
     const arr = await res.arrayBuffer();
-    if (!arr || arr.byteLength < 1000) return null;
+    if (!arr || arr.byteLength < 1000) {
+      return await bajarPdfDeSupabaseStorage(limpia);
+    }
     const buf = Buffer.from(arr);
-    if (buf.subarray(0, 4).toString('latin1') !== '%PDF') return null;
+    if (buf.subarray(0, 4).toString('latin1') !== '%PDF') {
+      return await bajarPdfDeSupabaseStorage(limpia);
+    }
     return buf;
   } catch {
-    return null;
+    return await bajarPdfDeSupabaseStorage(limpia);
   }
 }
 
@@ -813,10 +844,13 @@ async function pdfDeSriDeclaraciones(
 // tarea/pago/factura para que él las apruebe desde la web.
 const ARCHIVO_ESTILO = path.resolve(__dirname, '../estilo_santiago.json');
 const ARCHIVO_SUGERENCIAS = path.resolve(__dirname, '../sugerencias_enviadas.json');
+const ARCHIVO_SUGERENCIAS_LOCALES = path.resolve(__dirname, '../sugerencias_locales.json');
 type MuestraEstilo = { texto: string; ts: number; chat: string };
+type SugerenciaLocal = { texto: string; ts: number };
 let muestrasEstilo: MuestraEstilo[] = [];
 const ESTILO_MAX_MUESTRAS = 300;
 let sugerenciasRecientes: Record<string, number> = {};
+let sugerenciasLocales: SugerenciaLocal[] = [];
 
 function cargarAprendizaje(): void {
   try {
@@ -835,6 +869,16 @@ function cargarAprendizaje(): void {
   } catch {
     sugerenciasRecientes = {};
   }
+  try {
+    if (fs.existsSync(ARCHIVO_SUGERENCIAS_LOCALES)) {
+      const raw = JSON.parse(fs.readFileSync(ARCHIVO_SUGERENCIAS_LOCALES, 'utf8'));
+      if (Array.isArray(raw)) {
+        sugerenciasLocales = raw.filter((s: any) => s && typeof s.texto === 'string').slice(-200);
+      }
+    }
+  } catch {
+    sugerenciasLocales = [];
+  }
 }
 
 function guardarAprendizaje(): void {
@@ -845,6 +889,15 @@ function guardarAprendizaje(): void {
   }
   try {
     fs.writeFileSync(ARCHIVO_SUGERENCIAS, JSON.stringify(sugerenciasRecientes), 'utf8');
+  } catch {
+    /* sin disco */
+  }
+  try {
+    fs.writeFileSync(
+      ARCHIVO_SUGERENCIAS_LOCALES,
+      JSON.stringify(sugerenciasLocales),
+      'utf8'
+    );
   } catch {
     /* sin disco */
   }
@@ -929,12 +982,18 @@ function extraerMonto(texto: string): string {
   return m ? m[1] : '';
 }
 
-/** Deja una sugerencia en `suggestions` (una por cliente+intent cada 6 h). */
+/** Deja una sugerencia: siempre queda en el archivo local; si la tabla existe, también en la nube. */
+let avisoTablaSugerenciasFalló = false;
 function agregarSugerencia(texto: string, clave: string): void {
   const ahora = Date.now();
   const anterior = sugerenciasRecientes[clave] || 0;
   if (ahora - anterior < 6 * 60 * 60_000) return;
   sugerenciasRecientes[clave] = ahora;
+  // Copia local (no depende de la nube ni de que exista la tabla).
+  sugerenciasLocales.push({ texto, ts: ahora });
+  if (sugerenciasLocales.length > 200) {
+    sugerenciasLocales = sugerenciasLocales.slice(-200);
+  }
   guardarAprendizaje();
   void supabase
     .from('suggestions')
@@ -946,7 +1005,12 @@ function agregarSugerencia(texto: string, clave: string): void {
     })
     .then(({ error }) => {
       if (error) {
-        console.warn(`⚠️ [APRENDIZAJE] No se pudo guardar la sugerencia: ${error.message}`);
+        if (!avisoTablaSugerenciasFalló) {
+          console.warn(
+            `⚠️ [APRENDIZAJE] La tabla suggestions no está disponible (${error.message}). Las sugerencias quedan guardadas localmente y se ven en la web.`
+          );
+          avisoTablaSugerenciasFalló = true;
+        }
       } else {
         console.log(`🧠 [APRENDIZAJE] Sugerencia guardada: ${texto.slice(0, 90)}`);
       }
@@ -1728,6 +1792,12 @@ async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Pro
     } catch {
       /* sin nube */
     }
+    if (!rows.length && sugerenciasLocales.length) {
+      rows = sugerenciasLocales.slice(-5).reverse().map((s) => ({
+        texto: s.texto,
+        created_at: new Date(s.ts).toISOString(),
+      }));
+    }
     await enviarSeguro(sock, jid, {
       text: rows.length
         ? '🧠 *ÚLTIMAS SUGERENCIAS*\n\n' +
@@ -1754,6 +1824,144 @@ async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Pro
   }
 
   return false;
+}
+
+/**
+ * Si un cliente ya recibió un aviso del período pero faltaban comprobantes
+ * (p. ej. Guido: se le mandó IVA solo y después aparecieron ICE y anexo ICE),
+ * crea un aviso con los PDFs que faltan. Es idempotente: usa la unión de PDFs
+ * ya notificados, así no repite.
+ */
+async function completarObligacionesFaltantes(): Promise<void> {
+  try {
+    const desde = new Date(Date.now() - 45 * 24 * 60 * 60_000).toISOString();
+    const [{ data: decls }, { data: clients }, { data: notifs }] = await Promise.all([
+      supabase
+        .from('sri_declaraciones')
+        .select('client_id,type,period,proof_file,updated_at')
+        .gte('updated_at', desde)
+        .limit(800),
+      supabase.from('clients').select('id,ruc,name,phones').limit(1000),
+      supabase
+        .from('notifications')
+        .select('ruc,periodo,metadata,estado')
+        .eq('canal', 'whatsapp')
+        .eq('tipo', 'declaracion')
+        .limit(1000),
+    ]);
+    if (!Array.isArray(decls) || !Array.isArray(clients)) return;
+    console.log(
+      `🧾 [COMPLETAR] revisando: ${decls.length} declaraciones, ${clients.length} clientes, ${Array.isArray(notifs) ? notifs.length : 0} avisos.`
+    );
+    const clientesPorId = new Map((clients as any[]).map((c) => [String(c.id), c]));
+
+    // Disponibles por cliente+período base (IVA/ICE/ANEXO/ATS con PDF).
+    const disponibles = new Map<
+      string,
+      { ruc: string; nombre: string; tel: string; periodo: string; tipos: string[]; urls: string[] }
+    >();
+    for (const d of decls as any[]) {
+      const tipo = String(d.type || '').toUpperCase();
+      if (!['IVA', 'ICE', 'ANEXO', 'ATS'].includes(tipo)) continue;
+      const base = clavePeriodo(String(d.period || ''));
+      if (!/^\d{4}-\d{2}$/.test(base)) continue;
+      const url = d.proof_file?.url
+        ? String(d.proof_file.url)
+        : String(d.proof_file?.content || '').startsWith('data:')
+        ? String(d.proof_file.content)
+        : '';
+      if (!url) continue;
+      const cli = clientesPorId.get(String(d.client_id));
+      if (!cli) continue;
+      const tel = telefonoNormalizadoDeCliente(cli);
+      const clave = `${cli.ruc}|${base}`;
+      const acc = disponibles.get(clave) || {
+        ruc: String(cli.ruc),
+        nombre: String(cli.name || ''),
+        tel,
+        periodo: base,
+        tipos: [],
+        urls: [],
+      };
+      if (!acc.tipos.includes(tipo)) acc.tipos.push(tipo);
+      if (!acc.urls.includes(url)) acc.urls.push(url);
+      disponibles.set(clave, acc);
+    }
+
+    // PDFs ya notificados por cliente+período (unión de todas las filas).
+    const yaNotificados = new Map<string, Set<string>>();
+    for (const n of (Array.isArray(notifs) ? notifs : []) as any[]) {
+      const base = clavePeriodo(String(n.periodo || ''));
+      if (!/^\d{4}-\d{2}$/.test(base)) continue;
+      const clave = `${n.ruc}|${base}`;
+      const set = yaNotificados.get(clave) || new Set<string>();
+      const meta = n.metadata || {};
+      if (typeof meta.pdfUrl === 'string') set.add(meta.pdfUrl);
+      if (Array.isArray(meta.pdfUrls)) {
+        for (const u of meta.pdfUrls) if (typeof u === 'string') set.add(u);
+      }
+      yaNotificados.set(clave, set);
+    }
+
+    const periodoMasNuevo = [...disponibles.values()]
+      .map((d) => d.periodo)
+      .sort()
+      .reverse()[0];
+    if (!periodoMasNuevo) return;
+    let creadas = 0;
+    for (const [clave, disp] of disponibles) {
+      if (disp.periodo !== periodoMasNuevo) continue;
+      if (!disp.tel) continue;
+      const notificados = yaNotificados.get(clave) || new Set<string>();
+      const faltantes = disp.urls.filter((u) => !notificados.has(u));
+      if (!faltantes.length) continue;
+      // Sólo tiene sentido si ya hubo un aviso previo del período.
+      if (!notificados.size) continue;
+      const tiposFaltantes = disp.tipos; // el aviso habla de los comprobantes disponibles
+      const cuerpo = [
+        `Buen día ${disp.nombre}, te paso también los comprobantes de ${tiposFaltantes.join(', ')} del período ${nombrePeriodoLegible(disp.periodo)}.`,
+        '',
+        'Cualquier consulta me avisás.',
+        '',
+        'Saludos cordiales, SC Tributario',
+      ].join('\n');
+      const { error } = await supabase.from('notifications').insert({
+        ruc: disp.ruc,
+        cliente_nombre: disp.nombre,
+        canal: 'whatsapp',
+        tipo: 'declaracion',
+        destinatario: disp.tel,
+        asunto: `Comprobantes adicionales ${disp.periodo}`,
+        cuerpo,
+        periodo: disp.periodo,
+        estado: 'pendiente',
+        programada_para: null,
+        metadata: {
+          source: 'completar_obligaciones',
+          bodyCustom: true,
+          pdfUrls: faltantes,
+          pdfUrl: faltantes[0] || null,
+          obligaciones: tiposFaltantes,
+          tipoDeclaracion: tiposFaltantes.join(','),
+        },
+      });
+      if (!error) {
+        creadas++;
+        console.log(
+          `🧾 [COMPLETAR] ${disp.nombre}: aviso con ${faltantes.length} comprobante(s) que faltaban (${disp.periodo}).`
+        );
+      } else {
+        console.warn(
+          `⚠️ [COMPLETAR] No se pudo encolar el aviso de ${disp.nombre}: ${error.message}`
+        );
+      }
+    }
+    if (creadas) {
+      console.log(`🧾 [COMPLETAR] ${creadas} aviso(s) de comprobantes faltantes encolados.`);
+    }
+  } catch (e: any) {
+    console.warn('⚠️ [COMPLETAR] No se pudo revisar comprobantes faltantes:', String(e?.message || e).slice(0, 160));
+  }
 }
 
 async function procesarColaWhatsApp(): Promise<void> {
@@ -1798,7 +2006,7 @@ async function procesarColaWhatsApp(): Promise<void> {
         // Si es una declaración, el texto se arma con la PLANTILLA EDITABLE de
         // la pantalla de WhatsApp (así se puede cambiar sin tocar el bot).
         let cuerpoBase = cuerpoBaseInicial;
-        if (n.tipo === 'declaracion') {
+        if (n.tipo === 'declaracion' && !(n.metadata as any)?.bodyCustom) {
           const obligacionesMeta = Array.isArray((n.metadata as any)?.obligaciones)
             ? ((n.metadata as any).obligaciones as any[])
                 .map((o) => nombreCortoObligacion(String(o?.tipo || '')))
@@ -1823,7 +2031,13 @@ async function procesarColaWhatsApp(): Promise<void> {
 
         const pdfs: PdfListo[] = [];
         for (const url of urlsMetadata) {
-          const buffer = await bajarPdfPorUrl(url);
+          // Reintentos: un timeout puntual de R2/Supabase no debe dejar el
+          // mensaje sin el comprobante.
+          let buffer = await bajarPdfPorUrl(url);
+          for (let intento = 2; !buffer && intento <= 3; intento++) {
+            await sleep(1200 * intento);
+            buffer = await bajarPdfPorUrl(url);
+          }
           if (buffer) {
             pdfs.push({
               buffer,
@@ -1838,6 +2052,19 @@ async function procesarColaWhatsApp(): Promise<void> {
         const pdfUnido =
           pdfs.length > 1 ? await unirPdfs(pdfs, n.ruc, n.periodo || null) : null;
         const pdfFinal = pdfUnido || pdfs[0] || null;
+
+        // Un aviso de declaración SIN PDF no se manda como texto suelto: queda
+        // fallido para reintentar (el cliente recibiría un mensaje sin comprobante).
+        if (!pdfFinal && n.tipo === 'declaracion') {
+          await supabase
+            .from('notifications')
+            .update({ estado: 'fallido', error: 'No se pudo descargar el comprobante; reintentar' })
+            .eq('id', n.id);
+          console.warn(
+            `⚠️ [PDF] ${n.ruc} ${n.periodo || ''}: no se pudo bajar el comprobante; queda fallido para reintentar.`
+          );
+          continue;
+        }
 
         if (pdfFinal) {
           await enviarSeguro(
@@ -2332,8 +2559,13 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     // «Notificaciones → Por período».
     const masNuevoPorRuc = new Map<string, Candidato>();
     for (const cand of porClave.values()) {
-      const tieneIva = cand.obligaciones.some((o) => o.tipo === 'IVA');
-      if (!tieneIva) continue;
+      // Se incluye si tiene CUALQUIER obligación mensual con PDF (IVA, ICE,
+      // anexo ICE o ATS). Antes exigía IVA y por eso Vimarbo (IVA sin PDF pero
+      // ATS con PDF) quedaba afuera.
+      const tieneMensual = cand.obligaciones.some((o) =>
+        ['IVA', 'ICE', 'ANEXO', 'ATS'].includes(String(o.tipo || '').toUpperCase())
+      );
+      if (!tieneMensual) continue;
       const previo = masNuevoPorRuc.get(cand.ruc);
       if (!previo) {
         masNuevoPorRuc.set(cand.ruc, cand);
@@ -3182,7 +3414,18 @@ http
         ok: true,
         perfil: perfilEstiloSantiago(),
         muestras: muestrasEstilo.slice(-8).reverse(),
-        sugerencias,
+        sugerencias: [
+          ...(Array.isArray(sugerencias) ? sugerencias : []),
+          ...sugerenciasLocales
+            .slice(-30)
+            .reverse()
+            .map((s, i) => ({
+              id: `local-${s.ts}-${i}`,
+              texto: s.texto,
+              created_at: new Date(s.ts).toISOString(),
+              source: 'local',
+            })),
+        ].slice(0, 40),
       });
       return;
     }
@@ -3332,6 +3575,9 @@ void iniciarWhatsApp();
 setInterval(() => void procesarColaWhatsApp(), INTERVALO_COLA_MS);
 setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
 setInterval(() => void reconciliarDeclaracionesAVisos(), 2 * 60_000);
+// Comprobantes faltantes de un período ya avisado (p. ej. ICE/anexo aparecen
+// después del IVA). Idempotente: no repite PDFs ya notificados.
+setInterval(() => void completarObligacionesFaltantes(), 10 * 60_000);
 // Reintenta los teléfonos que quedaron en cola local por timeout de Supabase.
 setInterval(() => void reintentarTelefonosPendientes(), 60_000);
 setInterval(async () => {
@@ -3340,5 +3586,7 @@ setInterval(async () => {
 }, 60 * 60_000);
 // Primera pasada del reconciliador a los 25s (deja conectar y no frena el arranque)
 setTimeout(() => void reconciliarDeclaracionesAVisos(), 25_000);
+// Después de reconciliar, completar comprobantes que hayan quedado afuera.
+setTimeout(() => void completarObligacionesFaltantes(), 60_000);
 // Estado de los canales (correo/WhatsApp) para la pantalla de Notificaciones
 void comprobarResend().then(() => publicarEstadoCanales());

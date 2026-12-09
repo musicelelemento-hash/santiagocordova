@@ -508,23 +508,40 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       tel: string;
       periodo: string;
       pdf: string;
+      pdfUrls: string[];
+      obligaciones: string[];
       estado: 'entregada' | 'enviada' | 'en_cola' | 'por_aprobar' | 'sin_aviso';
     };
     const filas: Fila[] = [];
     if (periodo) {
       clients.forEach((c) => {
-        const decl = (c.declarations || []).find((d) => {
-          const p = String(d.period || '').split(':')[0].trim();
-          const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
-          return p === periodo && tipo === 'IVA';
-        });
-        if (!decl) return;
-        const contenido = String(decl.proof_file?.content || '');
-        const pdf = decl.proof_file?.url
-          ? String(decl.proof_file.url)
-          : contenido.length > 200 && /^data:/i.test(contenido)
-            ? contenido
-            : '';
+        // TODAS las obligaciones mensuales del período (IVA, ICE, anexo,
+        // ATS…), cada una con su PDF. Así Guido recibe sus 3 comprobantes y
+        // Vimarbo su IVA + anexo ATS, no sólo el primero.
+        const declsPeriodo = (c.declarations || [])
+          .filter((d) => {
+            const p = String(d.period || '').split(':')[0].trim();
+            const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+            return p === periodo && ['IVA', 'ICE', 'ANEXO', 'ATS'].includes(tipo);
+          })
+          .map((d) => {
+            const contenido = String(d.proof_file?.content || '');
+            const url = d.proof_file?.url
+              ? String(d.proof_file.url)
+              : contenido.length > 200 && /^data:/i.test(contenido)
+                ? contenido
+                : '';
+            return {
+              tipo: String((d as unknown as { type?: string }).type || 'IVA').toUpperCase(),
+              url,
+            };
+          })
+          .filter((d) => d.url);
+        if (!declsPeriodo.length) return;
+        const pdfUrls = declsPeriodo
+          .map((d) => d.url)
+          .filter((u) => /^https?:\/\//i.test(u));
+        const obligaciones = [...new Set(declsPeriodo.map((d) => d.tipo))];
         const notif = notifPorClave.get(`${c.ruc}|${periodo}`);
         const entregada = Boolean(
           notif?.metadata &&
@@ -548,7 +565,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           nombre: c.tradeName || c.name || String(c.ruc || ''),
           tel: telefonoDe(c),
           periodo,
-          pdf: /^https?:\/\//i.test(pdf) ? pdf : '',
+          pdf: pdfUrls[0] || '',
+          pdfUrls,
+          obligaciones,
           estado,
         });
       });
@@ -592,6 +611,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           metadata: {
             source: 'web_whatsapp_panel_bulk',
             pdfUrl: f.pdf || null,
+            pdfUrls: f.pdfUrls,
+            obligaciones: f.obligaciones,
+            tipoDeclaracion: f.obligaciones.join(','),
           },
         };
       });
@@ -618,6 +640,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     tel: string;
     periodo: string;
     pdf: string;
+    pdfUrls: string[];
+    obligaciones: string[];
   }) => {
     if (!fila.tel) return;
     setBusyId(fila.ruc);
@@ -633,7 +657,13 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           asunto,
           cuerpo,
           periodo: fila.periodo,
-          metadata: { source: 'web_whatsapp_panel', pdfUrl: fila.pdf || null },
+          metadata: {
+            source: 'web_whatsapp_panel',
+            pdfUrl: fila.pdf || null,
+            pdfUrls: fila.pdfUrls,
+            obligaciones: fila.obligaciones,
+            tipoDeclaracion: fila.obligaciones.join(','),
+          },
         },
       ]);
       setFeedback('Aviso encolado: el bot lo envía en menos de un minuto.');
@@ -793,6 +823,11 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                       <td className="px-3 py-1.5 text-slate-200">
                         {f.nombre}{' '}
                         <span className="ml-1 font-mono text-[10px] text-slate-500">{f.ruc}</span>
+                        {f.obligaciones.length > 0 && (
+                          <div className="text-[9px] font-semibold uppercase tracking-wide text-emerald-400/80">
+                            {f.obligaciones.join(' + ')} · {f.pdfUrls.length || f.obligaciones.length} PDF
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-1.5 font-mono text-slate-300">
                         {f.tel || <span className="text-rose-300">falta</span>}
