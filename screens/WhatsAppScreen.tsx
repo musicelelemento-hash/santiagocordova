@@ -47,6 +47,10 @@ const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
 const CONTACTOS_DOC_ID = 'whatsapp_contactos';
 const RESPUESTA_PAGO_DOC_ID = 'whatsapp_respuesta_pago';
 const GRUPOS_PAGO_DOC_ID = 'grupos_pago';
+const PLANTILLA_ADICIONAL_DOC_ID = 'whatsapp_plantilla_adicional';
+
+const PLANTILLA_ADICIONAL_DEFAULT =
+  'Buen día {nombre}, te paso también los comprobantes de {obligaciones} del período {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
 
 interface GrupoPago {
   id: string;
@@ -115,6 +119,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [plantillaCuerpo, setPlantillaCuerpo] = useState(PLANTILLA_DEFAULT);
+  const [plantillaAdicional, setPlantillaAdicional] = useState(PLANTILLA_ADICIONAL_DEFAULT);
   const [datosPago, setDatosPago] = useState(DATOS_PAGO_DEFAULT);
   const [guardandoPlantilla, setGuardandoPlantilla] = useState(false);
   const [contactos, setContactos] = useState<
@@ -129,6 +134,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [declSeleccionada, setDeclSeleccionada] = useState<string>('');
   const [marcarGrupo, setMarcarGrupo] = useState(false);
   const [gruposPago, setGruposPago] = useState<GrupoPago[]>([]);
+  const [mostrarAjustes, setMostrarAjustes] = useState(false);
   const [mostrarGrupos, setMostrarGrupos] = useState(false);
   const [nuevoGrupo, setNuevoGrupo] = useState<{
     nombre: string;
@@ -386,6 +392,28 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       setPlantillaCuerpo(leerDoc(plantillaDoc?.content) || PLANTILLA_DEFAULT);
       setDatosPago(leerDoc(datosPagoDoc?.content) || DATOS_PAGO_DEFAULT);
 
+      const { data: plantillaAdicionalDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', PLANTILLA_ADICIONAL_DOC_ID)
+        .maybeSingle();
+      if (plantillaAdicionalDoc?.content) {
+        try {
+          const parsed =
+            typeof plantillaAdicionalDoc.content === 'string'
+              ? JSON.parse(plantillaAdicionalDoc.content)
+              : plantillaAdicionalDoc.content;
+          const t = String(
+            (parsed as { cuerpo?: string; texto?: string })?.cuerpo ??
+              (parsed as { texto?: string })?.texto ??
+              '',
+          ).trim();
+          if (t) setPlantillaAdicional(t);
+        } catch {
+          /* default */
+        }
+      }
+
       const { data: respuestaPagoDoc } = await supabase
         .from('files')
         .select('content')
@@ -408,8 +436,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         .from('files')
         .select('content')
         .eq('id', GRUPOS_PAGO_DOC_ID)
-        .maybeSingle();
-      if (gruposDoc?.content) {
+        .maybeSingle();      if (gruposDoc?.content) {
         try {
           const parsed =
             typeof gruposDoc.content === 'string'
@@ -547,6 +574,22 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         updated_at: new Date().toISOString(),
       });
       setFeedback('Plantilla del mensaje guardada.');
+      setTimeout(() => setFeedback(null), 2500);
+    } finally {
+      setGuardandoPlantilla(false);
+    }
+  };
+
+  const guardarPlantillaAdicional = async () => {
+    setGuardandoPlantilla(true);
+    try {
+      const cuerpo = plantillaAdicional.trim() || PLANTILLA_ADICIONAL_DEFAULT;
+      await supabase.from('files').upsert({
+        id: PLANTILLA_ADICIONAL_DOC_ID,
+        content: JSON.stringify({ cuerpo, actualizadoEn: new Date().toISOString() }),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Plantilla de comprobantes adicionales guardada.');
       setTimeout(() => setFeedback(null), 2500);
     } finally {
       setGuardandoPlantilla(false);
@@ -1179,6 +1222,13 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             </span>
           )}
           <button
+            onClick={() => setMostrarAjustes((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            title="Mostrar u ocultar ajustes del bot (plantillas, datos de pago, interruptores)"
+          >
+            Ajustes {mostrarAjustes ? '▲' : '▼'}
+          </button>
+          <button
             onClick={() => void cargarTodo()}
             disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
@@ -1581,6 +1631,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         )}
       </div>
 
+      {mostrarAjustes && (
+      <>
       {/* Aprendizaje en modo escucha */}
       <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1787,6 +1839,36 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           />
         </div>
       </div>
+
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-semibold text-white">
+            Mensaje de comprobantes adicionales
+          </div>
+          <button
+            onClick={() => void guardarPlantillaAdicional()}
+            disabled={guardandoPlantilla}
+            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+          >
+            Guardar
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-slate-400">
+          Se usa cuando faltaban PDFs (ICE, anexo, ATS) y se completan después. Marcadores:{' '}
+          <span className="font-mono">{'{nombre}'}</span>,{' '}
+          <span className="font-mono">{'{periodo}'}</span>,{' '}
+          <span className="font-mono">{'{obligaciones}'}</span> (sólo los comprobantes incluidos).
+        </p>
+        <textarea
+          value={plantillaAdicional}
+          onChange={(e) => setPlantillaAdicional(e.target.value)}
+          rows={4}
+          className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-xs text-white focus:border-emerald-400/40 focus:outline-none"
+        />
+      </div>
+
+      </>
+      )}
 
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">

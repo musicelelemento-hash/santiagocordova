@@ -1889,7 +1889,15 @@ async function completarObligacionesFaltantes(): Promise<void> {
     // Disponibles por cliente+período base (IVA/ICE/ANEXO/ATS con PDF).
     const disponibles = new Map<
       string,
-      { ruc: string; nombre: string; tel: string; periodo: string; tipos: string[]; urls: string[] }
+      {
+        ruc: string;
+        nombre: string;
+        tel: string;
+        periodo: string;
+        tipos: string[];
+        urls: string[];
+        tiposPorUrl: Record<string, string[]>;
+      }
     >();
     for (const d of decls as any[]) {
       const tipo = String(d.type || '').toUpperCase();
@@ -1913,9 +1921,12 @@ async function completarObligacionesFaltantes(): Promise<void> {
         periodo: base,
         tipos: [],
         urls: [],
+        tiposPorUrl: {} as Record<string, string[]>,
       };
       if (!acc.tipos.includes(tipo)) acc.tipos.push(tipo);
       if (!acc.urls.includes(url)) acc.urls.push(url);
+      const tiposDeEstaUrl = (acc.tiposPorUrl[url] = acc.tiposPorUrl[url] || []);
+      if (!tiposDeEstaUrl.includes(tipo)) tiposDeEstaUrl.push(tipo);
       disponibles.set(clave, acc);
     }
 
@@ -1948,14 +1959,16 @@ async function completarObligacionesFaltantes(): Promise<void> {
       if (!faltantes.length) continue;
       // Sólo tiene sentido si ya hubo un aviso previo del período.
       if (!notificados.size) continue;
-      const tiposFaltantes = disp.tipos; // el aviso habla de los comprobantes disponibles
-      const cuerpo = [
-        `Buen día ${disp.nombre}, te paso también los comprobantes de ${tiposFaltantes.join(', ')} del período ${nombrePeriodoLegible(disp.periodo)}.`,
-        '',
-        'Cualquier consulta me avisás.',
-        '',
-        'Saludos cordiales, SC Tributario',
-      ].join('\n');
+      const tiposFaltantes = [
+        ...new Set(faltantes.flatMap((u) => disp.tiposPorUrl?.[u] || [])),
+      ];
+      if (!tiposFaltantes.length) tiposFaltantes.push(...disp.tipos);
+      const plantillaAdicional = await leerPlantillaAdicional();
+      const cuerpo = aplicarPlaceholders(plantillaAdicional, {
+        nombre: disp.nombre,
+        periodo: nombrePeriodoLegible(disp.periodo),
+        obligaciones: tiposFaltantes.map(nombreCortoObligacion).join(', '),
+      });
       const { error } = await supabase.from('notifications').insert({
         ruc: disp.ruc,
         cliente_nombre: disp.nombre,
@@ -2367,6 +2380,36 @@ async function leerDatosPago(): Promise<string> {
   const texto = await leerDocumentoConfig('whatsapp_datos_pago');
   cacheDatosPago = { texto: texto || DATOS_PAGO_DEFAULT, leidoEn: Date.now() };
   return cacheDatosPago.texto;
+}
+
+/** Plantilla de los avisos de «comprobantes adicionales» (editable en la web). */
+const PLANTILLA_ADICIONAL_DEFAULT =
+  'Buen día {nombre}, te paso también los comprobantes de {obligaciones} del período {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
+
+let cachePlantillaAdicional: { texto: string; leidoEn: number } | null = null;
+
+async function leerPlantillaAdicional(): Promise<string> {
+  if (cachePlantillaAdicional && Date.now() - cachePlantillaAdicional.leidoEn < 60_000) {
+    return cachePlantillaAdicional.texto;
+  }
+  let texto = '';
+  try {
+    const { data } = await supabase
+      .from('files')
+      .select('content')
+      .eq('id', 'whatsapp_plantilla_adicional')
+      .maybeSingle();
+    if (data?.content) {
+      const parsed =
+        typeof data.content === 'string' ? JSON.parse(data.content) : data.content;
+      const t = String((parsed as any)?.cuerpo || (parsed as any)?.texto || '').trim();
+      if (t) texto = t;
+    }
+  } catch {
+    /* default */
+  }
+  cachePlantillaAdicional = { texto: texto || PLANTILLA_ADICIONAL_DEFAULT, leidoEn: Date.now() };
+  return cachePlantillaAdicional.texto;
 }
 
 /** Reemplaza los marcadores {nombre}, {periodo}, {obligaciones}, {honorarios}. */
