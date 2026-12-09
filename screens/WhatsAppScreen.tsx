@@ -115,6 +115,39 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [minutosControl, setMinutosControl] = useState(60);
   const [tickChats, setTickChats] = useState(0);
   const [baseBotOk, setBaseBotOk] = useState(BOT_LOCAL_URL);
+  const [aprendizaje, setAprendizaje] = useState<{
+    perfil?: {
+      muestras?: number;
+      largoPromedio?: number;
+      emojis?: number;
+      saludos?: string[];
+      cierres?: string[];
+      muletillas?: string[];
+    };
+    sugerencias?: Array<{ id?: string; texto?: string; created_at?: string }>;
+  } | null>(null);
+
+  const cargarAprendizaje = useCallback(async () => {
+    for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
+      try {
+        const res = await fetch(`${base}/aprendizaje`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) continue;
+        setAprendizaje(await res.json());
+        return;
+      } catch {
+        // siguiente host
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarAprendizaje();
+    const id = window.setInterval(() => void cargarAprendizaje(), 25_000);
+    return () => window.clearInterval(id);
+  }, [cargarAprendizaje]);
 
   const cargarConversaciones = useCallback(async () => {
     for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
@@ -832,11 +865,25 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
 
         {botLocalOk === false && (
-          <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-            No pude conectar con el bot en esta PC (
-            <span className="font-mono">127.0.0.1:3901</span>). Verificá que el bot esté
-            corriendo y que esta página esté abierta en la misma PC.
-          </p>
+          <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            <div className="font-semibold">El bot está apagado en esta PC.</div>
+            <p className="mt-0.5 text-amber-200/90">
+              Abrilo con el acceso directo <strong>SantiagoCordova_WhatsAppBot</strong> del
+              menú Inicio (o con <span className="font-mono">iniciar_oculto.vbs</span> en la
+              carpeta del bot). Queda solo: si se cae, se reinicia. Cuando arranque, esta
+              pantalla se conecta sola.
+            </p>
+            <button
+              onClick={() => {
+                setTickChats((n) => n + 1);
+                void cargarAprendizaje();
+                void cargarConversaciones();
+              }}
+              className="mt-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
+            >
+              Reintentar conexión
+            </button>
+          </div>
         )}
 
         {conversaciones.length === 0 ? (
@@ -990,6 +1037,61 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Aprendizaje en modo escucha */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold text-white">
+              🧠 Aprendizaje del bot (modo escucha)
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              El bot no contesta: aprende de tus respuestas manuales y deja sugerencias
+              (tareas, pagos, facturas) para que las apruebes.
+            </p>
+          </div>
+          <span className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[10px] font-bold text-violet-300">
+            {aprendizaje?.perfil?.muestras ?? 0} respuesta(s) tuya(s) aprendidas
+          </span>
+        </div>
+        {aprendizaje?.perfil && (aprendizaje.perfil.muestras ?? 0) > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-slate-300">
+              largo promedio: {aprendizaje.perfil.largoPromedio ?? 0} caracteres
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-slate-300">
+              emojis: {aprendizaje.perfil.emojis ?? 0}%
+            </span>
+            {(aprendizaje.perfil.saludos || []).map((s) => (
+              <span key={s} className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                saluda «{s}»
+              </span>
+            ))}
+            {(aprendizaje.perfil.muletillas || []).map((m) => (
+              <span key={m} className="rounded-full border border-sky-500/20 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+                «{m}»
+              </span>
+            ))}
+          </div>
+        )}
+        {(aprendizaje?.sugerencias?.length ?? 0) > 0 && (
+          <div className="mt-3 max-h-52 space-y-1 overflow-auto rounded-xl border border-white/10 bg-slate-950/40 p-2">
+            {(aprendizaje?.sugerencias || []).map((s, i) => (
+              <div key={s.id || i} className="rounded-lg border border-white/5 bg-white/[0.02] px-2 py-1.5">
+                <div className="text-[10.5px] text-slate-200">{s.texto}</div>
+                <div className="mt-0.5 font-mono text-[8.5px] text-slate-500">
+                  {s.created_at ? new Date(s.created_at).toLocaleString('es-EC', { hour12: false }) : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {botLocalOk === false && (
+          <p className="mt-2 text-[11px] text-amber-200">
+            El bot no está corriendo en esta PC: no hay aprendizaje nuevo por ahora.
+          </p>
         )}
       </div>
 

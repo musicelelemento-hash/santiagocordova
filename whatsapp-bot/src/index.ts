@@ -807,6 +807,207 @@ async function pdfDeSriDeclaraciones(
   return null;
 }
 
+// ── Aprendizaje en modo escucha ───────────────────────────────────────────
+// El bot no contesta, pero aprende: guarda CÓMO escribe Santiago (sus
+// respuestas manuales) y convierte lo que piden los clientes en sugerencias de
+// tarea/pago/factura para que él las apruebe desde la web.
+const ARCHIVO_ESTILO = path.resolve(__dirname, '../estilo_santiago.json');
+const ARCHIVO_SUGERENCIAS = path.resolve(__dirname, '../sugerencias_enviadas.json');
+type MuestraEstilo = { texto: string; ts: number; chat: string };
+let muestrasEstilo: MuestraEstilo[] = [];
+const ESTILO_MAX_MUESTRAS = 300;
+let sugerenciasRecientes: Record<string, number> = {};
+
+function cargarAprendizaje(): void {
+  try {
+    if (fs.existsSync(ARCHIVO_ESTILO)) {
+      const raw = JSON.parse(fs.readFileSync(ARCHIVO_ESTILO, 'utf8'));
+      if (Array.isArray(raw)) muestrasEstilo = raw.slice(-ESTILO_MAX_MUESTRAS);
+    }
+  } catch {
+    muestrasEstilo = [];
+  }
+  try {
+    if (fs.existsSync(ARCHIVO_SUGERENCIAS)) {
+      const raw = JSON.parse(fs.readFileSync(ARCHIVO_SUGERENCIAS, 'utf8'));
+      if (raw && typeof raw === 'object') sugerenciasRecientes = raw;
+    }
+  } catch {
+    sugerenciasRecientes = {};
+  }
+}
+
+function guardarAprendizaje(): void {
+  try {
+    fs.writeFileSync(ARCHIVO_ESTILO, JSON.stringify(muestrasEstilo), 'utf8');
+  } catch {
+    /* sin disco: sigue en memoria */
+  }
+  try {
+    fs.writeFileSync(ARCHIVO_SUGERENCIAS, JSON.stringify(sugerenciasRecientes), 'utf8');
+  } catch {
+    /* sin disco */
+  }
+}
+
+cargarAprendizaje();
+
+/** Guarda una respuesta manual de Santiago para aprender su estilo. */
+function registrarEstiloSantiago(texto: string, chat: string): void {
+  const limpio = String(texto || '').trim();
+  if (!limpio) return;
+  muestrasEstilo.push({ texto: limpio.slice(0, 1500), ts: Date.now(), chat });
+  if (muestrasEstilo.length > ESTILO_MAX_MUESTRAS) {
+    muestrasEstilo = muestrasEstilo.slice(-ESTILO_MAX_MUESTRAS);
+  }
+  guardarAprendizaje();
+}
+
+/** Perfil simple del estilo de Santiago (para mostrarlo y luego imitarlo). */
+function perfilEstiloSantiago() {
+  const total = muestrasEstilo.length;
+  if (!total) {
+    return { muestras: 0, largoPromedio: 0, emojis: 0, saludos: [], cierres: [], muletillas: [] };
+  }
+  const emojis = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u;
+  let largo = 0;
+  let conEmoji = 0;
+  const muletillas: Record<string, number> = {};
+  for (const m of muestrasEstilo) {
+    largo += m.texto.length;
+    if (emojis.test(m.texto)) conEmoji++;
+    for (const palabra of ['dale', 'listo', 'ok', 'claro', 'perfecto', 'gracias', 'buenas', 'hola']) {
+      if (new RegExp(`\\b${palabra}\\b`, 'i').test(m.texto)) {
+        muletillas[palabra] = (muletillas[palabra] || 0) + 1;
+      }
+    }
+  }
+  const saludos = ['Hola', 'Buen día', 'Buenas tardes', 'Buenas noches'].filter((s) =>
+    muestrasEstilo.some((m) => m.texto.toLowerCase().startsWith(s.toLowerCase()))
+  );
+  const cierres = ['Saludos cordiales', 'Gracias', 'Dale', 'Listo', 'Cualquier cosa']
+    .filter((c) => muestrasEstilo.some((m) => m.texto.toLowerCase().includes(c.toLowerCase())));
+  return {
+    muestras: total,
+    largoPromedio: Math.round(largo / total),
+    emojis: Math.round((conEmoji / total) * 100),
+    saludos,
+    cierres,
+    muletillas: Object.entries(muletillas)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([k]) => k),
+  };
+}
+
+function etiquetaIntent(intent: string): string {
+  if (intent === 'pago') return 'Posible pago / comprobante';
+  if (intent === 'factura') return 'Pide factura';
+  if (intent === 'llenado') return 'Facturas llenadas / llenado';
+  if (intent === 'cita') return 'Pide llamada / reunión';
+  if (intent === 'documento') return 'Pide documento o comprobante';
+  return 'Mensaje para revisar';
+}
+
+/** Detecta qué pide el mensaje (sin contestar nada). */
+function detectarIntents(texto: string, esMedia: boolean): string[] {
+  const t = String(texto || '').toLowerCase();
+  const intents: string[] = [];
+  if (esMedia) intents.push('pago');
+  if (/\b(factura|facturas|facturar|emitir factura|comprobante de venta)\b/.test(t)) intents.push('factura');
+  if (/\b(llenar|llenado|llen[eé]|facturas llenadas|llenamos)\b/.test(t)) intents.push('llenado');
+  if (/\b(ya pag|pagu[eé]|transfer[ií]|dep[oó]sit|comprobante de pago|me cancel)\b/.test(t)) intents.push('pago');
+  if (/\b(llam|reuni[oó]n|cita|visita|mañana|el lunes|urgente)\b/.test(t)) intents.push('cita');
+  if (/\b(comprobante|documento|pdf|declaraci[oó]n|retenci[oó]n)\b/.test(t)) intents.push('documento');
+  return [...new Set(intents)];
+}
+
+function extraerMonto(texto: string): string {
+  const m =
+    String(texto || '').match(/(?:\$|USD)\s*([\d.,]+)/i) ||
+    String(texto || '').match(/([\d.,]+)\s*(?:USD|d[oó]lares)/i);
+  return m ? m[1] : '';
+}
+
+/** Deja una sugerencia en `suggestions` (una por cliente+intent cada 6 h). */
+function agregarSugerencia(texto: string, clave: string): void {
+  const ahora = Date.now();
+  const anterior = sugerenciasRecientes[clave] || 0;
+  if (ahora - anterior < 6 * 60 * 60_000) return;
+  sugerenciasRecientes[clave] = ahora;
+  guardarAprendizaje();
+  void supabase
+    .from('suggestions')
+    .insert({
+      level: 'sugerencia',
+      area: 'general',
+      texto,
+      source: 'whatsapp_bot',
+    })
+    .then(({ error }) => {
+      if (error) {
+        console.warn(`⚠️ [APRENDIZAJE] No se pudo guardar la sugerencia: ${error.message}`);
+      } else {
+        console.log(`🧠 [APRENDIZAJE] Sugerencia guardada: ${texto.slice(0, 90)}`);
+      }
+    });
+}
+
+/** Convierte un mensaje entrante en sugerencias (en modo escucha). */
+function sugerirDesdeMensaje(datos: {
+  nombre: string;
+  telefono: string;
+  texto: string;
+  tipo: string;
+  detallePago?: string | null;
+  esImagen: boolean;
+  esDocumento: boolean;
+  cliente?: ClienteLite | null;
+}): void {
+  const intents = detectarIntents(datos.texto, datos.esImagen || datos.esDocumento);
+  if (!intents.length) return;
+  const quien = datos.nombre || datos.telefono || 'contacto';
+  for (const intent of intents) {
+    let texto = `WhatsApp · ${quien}: ${etiquetaIntent(intent)}.`;
+    if (datos.detallePago && intent === 'pago') {
+      const monto = extraerMonto(datos.detallePago);
+      texto += ` Vision: ${datos.detallePago.slice(0, 200)}${monto ? ` (monto ≈ $${monto})` : ''}.`;
+    } else if (datos.texto) {
+      texto += ` Mensaje: «${datos.texto.slice(0, 160)}».`;
+    }
+    if (intent === 'factura' || intent === 'llenado') {
+      texto += ' → Revisar en Facturadores/Pendientes y responder cuando se prenda el bot.';
+    }
+    if (intent === 'cita') {
+      texto += ' → Agendar en Tareas.';
+    }
+    agregarSugerencia(texto, `${datos.nombre || datos.telefono}|${intent}`);
+  }
+
+  // Mientras escucha, también deja la TAREA agendada (para no perder el aviso).
+  if (!datos.cliente) return;
+  const titulos: Record<string, string> = {
+    pago: 'Verificar pago de',
+    factura: 'Emitir factura a',
+    llenado: 'Llenado de facturas de',
+    cita: 'Llamar / agendar con',
+  };
+  for (const intent of intents) {
+    const base = titulos[intent];
+    if (!base) continue;
+    const claveTarea = `${datos.cliente.id}|tarea|${intent}`;
+    const ahora = Date.now();
+    if (ahora - (sugerenciasRecientes[claveTarea] || 0) < 6 * 60 * 60_000) continue;
+    sugerenciasRecientes[claveTarea] = ahora;
+    guardarAprendizaje();
+    void crearTareaDesdeWhatsApp(
+      datos.cliente,
+      `${base} ${datos.nombre || datos.cliente.name || ''}`.trim(),
+      `[Escucha WhatsApp] ${datos.texto || datos.tipo}\nTel: ${datos.telefono}`
+    ).catch(() => {});
+  }
+}
+
 /** Marca `sri_declaraciones.is_notified_whatsapp` (columnas que sí existen ahí). */
 async function marcarSriNotificado(ruc: string, periodo: string | null): Promise<void> {
   if (!ruc || !periodo) return;
@@ -1345,6 +1546,10 @@ async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Pro
         '*3* · Ver tareas pendientes de la web',
         '*4* · Cómo buscar cliente (`!buscar nombre o RUC`)',
         '*5* · Pausar / Reanudar envío automático de PDFs',
+        '*6* · Prender / apagar respuestas del bot (`!respuestas on/off`)',
+        '*7* · Estado del bot (conexión, modo, aprendizaje)',
+        '*8* · Últimas sugerencias aprendidas de los chats',
+        '*9* · Ayuda rápida',
       ].join('\n'),
     });
     return true;
@@ -1375,7 +1580,7 @@ async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Pro
     return true;
   }
 
-  if (!enMenu || !/^[1-5]$/.test(texto)) return false;
+  if (!enMenu || !/^[1-9]$/.test(texto)) return false;
 
   if (texto === '1') {
     const [{ data: notifs }, cfg] = await Promise.all([
@@ -1457,6 +1662,93 @@ async function manejarMenuAdmin(sock: WASocket, jid: string, texto: string): Pro
       text: nuevaPausa
         ? '⏸ Cola de envíos de PDF *PAUSADA*. Puedes reanudarla con `menu` → `5` o desde la web.'
         : '▶ Cola de envíos de PDF *REACTIVADA*.',
+    });
+    return true;
+  }
+
+  if (texto === '6') {
+    const cfg = await leerConfigBot();
+    const prendidoAhora =
+      overrideRespuestasOff === null
+        ? cfg.respuestasAutomaticas === true
+        : !overrideRespuestasOff;
+    const nuevo = !prendidoAhora;
+    guardarOverrideRespuestas(!nuevo);
+    await guardarConfigBot({ respuestasAutomaticas: nuevo }).catch(() => {});
+    await enviarSeguro(sock, jid, {
+      text: nuevo
+        ? '🟢 Respuestas del bot *ENCENDIDAS*. Va a contestar los chats (salvo contactos «solo yo»).'
+        : '🔇 Respuestas del bot *APAGADAS*. Solo escucha: lee comprobantes, anota tareas y aprende.',
+    });
+    return true;
+  }
+
+  if (texto === '7') {
+    const cfg = await leerConfigBot();
+    const prendido =
+      overrideRespuestasOff === null
+        ? cfg.respuestasAutomaticas === true
+        : !overrideRespuestasOff;
+    const perfil = perfilEstiloSantiago();
+    let sugerencias = 0;
+    try {
+      const { count } = await supabase
+        .from('suggestions')
+        .select('id', { count: 'exact', head: true })
+        .eq('source', 'whatsapp_bot');
+      sugerencias = count ?? 0;
+    } catch {
+      /* la nube no responde */
+    }
+    await enviarSeguro(sock, jid, {
+      text: [
+        '🤖 *ESTADO DEL BOT*',
+        `• WhatsApp: ${estaConectado ? 'conectado' : 'desconectado'}`,
+        `• Respuestas: ${prendido ? 'ENCENDIDAS' : 'APAGADAS (solo escucha)'}`,
+        `• Envío de PDFs: ${cfg.pausaEnvios ? 'PAUSADO' : 'ACTIVO'}`,
+        `• Conversaciones en memoria: ${conversaciones.size}`,
+        `• Respuestas tuyas aprendidas: ${perfil.muestras}`,
+        `• Sugerencias guardadas: ${sugerencias}`,
+        `• Teléfonos en cola local: ${telefonosPendientes.length}`,
+      ].join('\n'),
+    });
+    return true;
+  }
+
+  if (texto === '8') {
+    let rows: any[] = [];
+    try {
+      const { data } = await supabase
+        .from('suggestions')
+        .select('texto,created_at')
+        .eq('source', 'whatsapp_bot')
+        .order('created_at', { ascending: false })
+        .limit(5);
+      rows = Array.isArray(data) ? data : [];
+    } catch {
+      /* sin nube */
+    }
+    await enviarSeguro(sock, jid, {
+      text: rows.length
+        ? '🧠 *ÚLTIMAS SUGERENCIAS*\n\n' +
+          rows.map((r: any) => `• ${String(r.texto || '').slice(0, 180)}`).join('\n')
+        : '🧠 Todavía no hay sugerencias. Se crean cuando un cliente pide algo mientras el bot está en silencio.',
+    });
+    return true;
+  }
+
+  if (texto === '9') {
+    await enviarSeguro(sock, jid, {
+      text: [
+        'ℹ️ *AYUDA RÁPIDA*',
+        '• *menu* · este menú',
+        '• *!buscar nombre/RUC* · ficha del cliente',
+        '• *!respuestas on/off* · prender o apagar respuestas',
+        '• *!cola* · envíos pendientes',
+        '• *!bot off/on* · silenciar o activar ESTE chat',
+        '',
+        'El bot está en *modo escucha*: no contesta, pero lee los comprobantes, anota tareas y aprende cómo respondés vos.',
+      ].join('\n'),
     });
     return true;
   }
@@ -2485,6 +2777,8 @@ async function iniciarWhatsApp(): Promise<void> {
           // Santiago respondió a mano a un cliente: se anota en la bandeja y el
           // bot se calla unos minutos para no duplicar la respuesta.
           registrarMensajeEnChat(jid, 'vos', texto || '[respuesta manual]');
+          // Aprender el estilo: esta respuesta la escribió Santiago a mano.
+          registrarEstiloSantiago(texto, jid);
           silenciarChat(jid, 5);
           console.log(
             `🙋 [CONTROL] Respondiste vos a ${jid}: el bot queda en silencio 5 min (podés devolverlo desde la web).`
@@ -2633,6 +2927,22 @@ async function iniciarWhatsApp(): Promise<void> {
           console.log(
             `🧾 [SILENCIO] ${jid}: comprobante registrado como aviso de pago (SIN responder).`
           );
+        }
+        // Mientras está en silencio, deja sugerencias para Santiago (tareas,
+        // pagos, facturas) en lugar de contestar.
+        try {
+          sugerirDesdeMensaje({
+            nombre: cliente?.name || msg.pushName || '',
+            telefono: telefono || jidBase,
+            texto,
+            tipo: tipoMensaje,
+            detallePago: detallePagoVision,
+            esImagen,
+            esDocumento,
+            cliente,
+          });
+        } catch {
+          /* el aprendizaje nunca frena el flujo */
         }
         console.log(
           `🔇 [RESPUESTAS] ${jid}: no se contesta (${permisoRespuestas.motivo}). Queda en la bandeja.`
@@ -2850,6 +3160,29 @@ http
         reconciliacion: ultimaReconciliacion,
         emailConfigurado: Boolean(RESEND_API_KEY),
         chats: conversaciones.size,
+      });
+      return;
+    }
+
+    // ── Aprendizaje: estilo de Santiago + sugerencias ────────────────────
+    if (req.method === 'GET' && ruta.pathname === '/aprendizaje') {
+      let sugerencias: unknown[] = [];
+      try {
+        const { data } = await supabase
+          .from('suggestions')
+          .select('id,level,area,texto,source,created_at')
+          .eq('source', 'whatsapp_bot')
+          .order('created_at', { ascending: false })
+          .limit(30);
+        sugerencias = Array.isArray(data) ? data : [];
+      } catch {
+        // Si la nube no responde, se muestran sólo el estilo y las muestras.
+      }
+      responder(200, {
+        ok: true,
+        perfil: perfilEstiloSantiago(),
+        muestras: muestrasEstilo.slice(-8).reverse(),
+        sugerencias,
       });
       return;
     }
