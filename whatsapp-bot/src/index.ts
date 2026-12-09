@@ -3543,6 +3543,55 @@ http
       return;
     }
 
+    // ── Marcar una declaración como pagada (revisión manual) ─────────────
+    // La web lo hace por acá para no depender de la RLS de Supabase.
+    if (req.method === 'POST' && ruta.pathname === '/clientes/marcar-pagado') {
+      try {
+        const cuerpo = await leerCuerpoJson(req);
+        const sriId = String(cuerpo?.sriId || '').trim();
+        const ruc = String(cuerpo?.ruc || '').replace(/\D/g, '');
+        const periodo = String(cuerpo?.periodo || '').trim();
+        const tipo = String(cuerpo?.tipo || 'IVA').toUpperCase();
+        const estado = String(cuerpo?.estado || 'Pagada').trim();
+        let filtro: any = null;
+        if (sriId) {
+          filtro = supabase
+            .from('sri_declaraciones')
+            .update({ is_paid: true, status: estado })
+            .eq('id', sriId);
+        } else if (ruc && periodo) {
+          const { data: cli } = await supabase
+            .from('clients')
+            .select('id')
+            .eq('ruc', ruc)
+            .maybeSingle();
+          if (!cli) {
+            responder(404, { ok: false, error: 'Cliente no encontrado.' });
+            return;
+          }
+          filtro = supabase
+            .from('sri_declaraciones')
+            .update({ is_paid: true, status: estado })
+            .eq('client_id', (cli as any).id)
+            .eq('period', periodo)
+            .eq('type', tipo);
+        } else {
+          responder(400, { ok: false, error: 'Falta sriId o ruc+periodo.' });
+          return;
+        }
+        const { error } = await filtro;
+        if (error) {
+          responder(500, { ok: false, error: error.message });
+          return;
+        }
+        console.log(`💳 [COBRO] Declaración ${ruc || sriId} ${periodo} marcada como pagada.`);
+        responder(200, { ok: true });
+      } catch (e: any) {
+        responder(500, { ok: false, error: String(e?.message || e) });
+      }
+      return;
+    }
+
     // ── Guardar teléfono en la ficha (sin enviar nada) ───────────────────
     // Lo usa Notificaciones → «Solo teléfono». Va por acá y no por la web
     // porque el bot tiene service key y no depende de la RLS de Supabase.

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Trash2,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
@@ -22,8 +23,10 @@ import {
   plantilla,
   telefonoDe,
 } from '../services/notifications';
+import { estadoAlCobrar } from '../services/complianceEngine';
+import { useAppStore } from '../store/useAppStore';
 import type { Screen } from '../types';
-import type { Client } from '../types/client';
+import type { Client, Declaration } from '../types/client';
 
 interface WhatsAppScreenProps {
   navigate: (screen: Screen) => void;
@@ -42,6 +45,9 @@ const CONFIG_DOC_ID = 'whatsapp_bot_config';
 const PLANTILLA_DOC_ID = 'whatsapp_plantilla_declaracion';
 const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
 const CONTACTOS_DOC_ID = 'whatsapp_contactos';
+const RESPUESTA_PAGO_DOC_ID = 'whatsapp_respuesta_pago';
+/** Respuesta por defecto cuando el cliente avisa que pagó (editable). */
+const RESPUESTA_PAGO_DEFAULT = 'Muy amable, estimado. ¡Gracias!';
 
 /** Mensaje por defecto: corto, el que le gusta a Santiago. */
 const PLANTILLA_DEFAULT =
@@ -104,6 +110,15 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [contactos, setContactos] = useState<
     Record<string, { modo?: 'auto' | 'manual'; etiqueta?: string }>
   >({});
+  const [respuestaPago, setRespuestaPago] = useState(RESPUESTA_PAGO_DEFAULT);
+  const [guardandoRespuestaPago, setGuardandoRespuestaPago] = useState(false);
+  const [pagoModal, setPagoModal] = useState<{
+    nota: Notificacion;
+    client: Client | null;
+  } | null>(null);
+  const [declSeleccionada, setDeclSeleccionada] = useState<string>('');
+  const [enviandoAck, setEnviandoAck] = useState(false);
+  const updateClientStore = useAppStore((s) => s.updateClient);
 
   // ── Bandeja de conversaciones (tomar control del bot) ──
   const [conversaciones, setConversaciones] = useState<Conversacion[]>([]);
@@ -313,6 +328,24 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       };
       setPlantillaCuerpo(leerDoc(plantillaDoc?.content) || PLANTILLA_DEFAULT);
       setDatosPago(leerDoc(datosPagoDoc?.content) || DATOS_PAGO_DEFAULT);
+
+      const { data: respuestaPagoDoc } = await supabase
+        .from('files')
+        .select('content')
+        .eq('id', RESPUESTA_PAGO_DOC_ID)
+        .maybeSingle();
+      if (respuestaPagoDoc?.content) {
+        try {
+          const parsed =
+            typeof respuestaPagoDoc.content === 'string'
+              ? JSON.parse(respuestaPagoDoc.content)
+              : respuestaPagoDoc.content;
+          const t = String((parsed as { texto?: string })?.texto || '').trim();
+          if (t) setRespuestaPago(t);
+        } catch {
+          /* queda la respuesta por defecto */
+        }
+      }
 
       const { data: contactosDoc } = await supabase
         .from('files')
@@ -719,6 +752,176 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       setNotificaciones((prev) =>
         prev.map((n) => (n.id === id ? { ...n, estado } : n))
       );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // ── Pagos: marcar cobrado con revisión + responder amable ──────────────
+  const guardarRespuestaPago = async () => {
+    setGuardandoRespuestaPago(true);
+    try {
+      const texto = respuestaPago.trim() || RESPUESTA_PAGO_DEFAULT;
+      await supabase.from('files').upsert({
+        id: RESPUESTA_PAGO_DOC_ID,
+        content: JSON.stringify({ texto, actualizadoEn: new Date().toISOString() }),
+        updated_at: new Date().toISOString(),
+      });
+      setFeedback('Respuesta de pago guardada.');
+      setTimeout(() => setFeedback(null), 2500);
+    } finally {
+      setGuardandoRespuestaPago(false);
+    }
+  };
+
+  /** Declaraciones del cliente que todavía no están pagadas (para el modal). */
+  const pendientesDeCobro = (client: Client | null): Declaration[] => {
+    if (!client) return [];
+    const hoy = new Date();
+    const desde = `${hoy.getFullYear()}-${String(hoy.getMonth() - 5 > 0 ? hoy.getMonth() - 5 : 1).padStart(2, '0')}`;
+    const vistas = new Set<string>();
+    return (client.declarations || [])
+      .filter((d) => {
+        const st = String(d.status || '').toLowerCase();
+        const periodo = String(d.period || '').slice(0, 7);
+        const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
+        const clave = `${periodo}|${tipo}`;
+        if (vistas.has(clave)) return false;
+        if (d.is_paid === true) return false;
+        if (/pagad|anulad/.test(st)) return false;
+        if (periodo < desde) return false;
+        vistas.add(clave);
+        return true;
+      })
+      .sort((a, b) => String(b.period || '').localeCompare(String(a.period || '')));
+  };
+
+  const abrirPagoModal = (nota: Notificacion) => {
+    const client = clients.find((c) => String(c.ruc) === String(nota.ruc)) || null;
+    setPagoModal({ nota, client });
+    const primera = pendientesDeCobro(client)[0];
+    setDeclSeleccionada(
+      primera
+        ? `${String(primera.period || '')}|${String((primera as unknown as { type?: string }).type || 'IVA')}`
+        : '',
+    );
+  };
+
+  const marcarDeclaracionPagada = async (client: Client, decl: Declaration) => {
+    const estado = estadoAlCobrar(decl);
+    const sriId =
+      (decl as unknown as { sriId?: string; id?: string }).sriId ||
+      (decl as unknown as { id?: string }).id;
+    const tipo = String((decl as unknown as { type?: string }).type || 'IVA').toUpperCase();
+    // 1) API local del bot (service key): no depende de la RLS.
+    let hecho = false;
+    for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
+      try {
+        const res = await fetch(`${base}/clientes/marcar-pagado`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sriId: sriId || undefined,
+            ruc: sriId ? undefined : client.ruc,
+            periodo: sriId ? undefined : decl.period,
+            tipo,
+            estado,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+        if (res.ok && data?.ok) {
+          hecho = true;
+          break;
+        }
+        if (res.status === 400 || res.status === 404) {
+          throw new Error(data?.error || 'No se pudo marcar la declaración.');
+        }
+      } catch (e) {
+        if (e instanceof Error && /No se pudo marcar/.test(e.message)) throw e;
+        // bot apagado: se intenta Supabase directo
+      }
+    }
+    if (!hecho) {
+      const consulta = sriId
+        ? supabase.from('sri_declaraciones').update({ is_paid: true, status: estado }).eq('id', sriId)
+        : supabase
+            .from('sri_declaraciones')
+            .update({ is_paid: true, status: estado })
+            .eq('client_id', client.id)
+            .eq('period', decl.period)
+            .eq('type', tipo);
+      const { error } = await consulta;
+      if (error) throw new Error(error.message);
+    }
+    const nuevas = (client.declarations || []).map((d) =>
+      d === decl ? { ...d, is_paid: true, status: estado } : d,
+    );
+    updateClientStore(client.id, { declarations: nuevas });
+  };
+
+  const enviarAckDePago = async (nota: Notificacion): Promise<boolean> => {
+    const telefono = String(nota.destinatario || '').replace(/\D/g, '');
+    const texto = (respuestaPago.trim() || RESPUESTA_PAGO_DEFAULT).trim();
+    if (!telefono) return false;
+    setEnviandoAck(true);
+    try {
+      for (const base of [BOT_LOCAL_URL, 'http://localhost:3901']) {
+        try {
+          const res = await fetch(`${base}/chats/enviar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ telefono, texto }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (res.ok) {
+            await actualizarEstado(nota.id, 'enviado');
+            setNotificaciones((prev) =>
+              prev.map((n) => (n.id === nota.id ? { ...n, estado: 'enviado' } : n)),
+            );
+            return true;
+          }
+        } catch {
+          /* siguiente host */
+        }
+      }
+      return false;
+    } finally {
+      setEnviandoAck(false);
+    }
+  };
+
+  const confirmarPago = async (tambienResponder: boolean) => {
+    const modal = pagoModal;
+    if (!modal) return;
+    setBusyId(modal.nota.id);
+    try {
+      let marcada = false;
+      if (modal.client) {
+        const decl = pendientesDeCobro(modal.client).find(
+          (d) =>
+            `${String(d.period || '')}|${String((d as unknown as { type?: string }).type || 'IVA')}` ===
+            declSeleccionada,
+        );
+        if (decl) {
+          await marcarDeclaracionPagada(modal.client, decl);
+          marcada = true;
+        }
+      }
+      let respondido = false;
+      if (tambienResponder) respondido = await enviarAckDePago(modal.nota);
+      else await actualizarEstado(modal.nota.id, 'enviado');
+      setFeedback(
+        marcada
+          ? `Pago marcado: ${modal.client?.name}${respondido ? ' · respuesta enviada' : ''}.`
+          : 'Aviso marcado como revisado.',
+      );
+      setTimeout(() => setFeedback(null), 4500);
+      setPagoModal(null);
+      await cargarTodo();
+    } catch (e) {
+      setFeedback(`No se pudo marcar: ${e instanceof Error ? e.message : 'error'}`);
+      setTimeout(() => setFeedback(null), 4500);
     } finally {
       setBusyId(null);
     }
@@ -1457,63 +1660,203 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           </div>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
-          {avisosPago.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-400">
-              No hay avisos de pago recibidos por WhatsApp todavía.
-            </div>
-          ) : (
-            <div className="divide-y divide-white/5">
-              {avisosPago.map((n) => (
-                <div
-                  key={n.id}
-                  className="flex flex-wrap items-center justify-between gap-3 p-4"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">
-                        {n.cliente_nombre || n.destinatario}
-                      </span>
-                      <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                        {n.ruc}
-                      </span>
-                      <span className="rounded border border-white/10 px-2 py-0.5 text-[11px] uppercase text-slate-300">
-                        {n.estado}
-                      </span>
-                    </div>
-                    <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
-                      {n.cuerpo}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => navigate('cobranza')}
-                      className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
-                    >
-                      Ir a Cobranza
-                    </button>
-                    {n.estado === 'pendiente' && (
-                      <button
-                        onClick={() => void cambiarEstado(n.id, 'enviado')}
-                        disabled={busyId === n.id}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Marcar revisado
-                      </button>
-                    )}
-                    {n.estado === 'pendiente' && (
-                      <button
-                        onClick={() => void cambiarEstado(n.id, 'cancelado')}
-                        disabled={busyId === n.id}
-                        className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-rose-300"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-white">
+                  Respuesta al confirmar pago
                 </div>
-              ))}
+                <p className="mt-1 text-xs text-slate-400">
+                  Se envía al cliente cuando marcás «pagado y responder». Editable.
+                </p>
+              </div>
+              <button
+                onClick={() => void guardarRespuestaPago()}
+                disabled={guardandoRespuestaPago}
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                Guardar
+              </button>
+            </div>
+            <input
+              value={respuestaPago}
+              onChange={(e) => setRespuestaPago(e.target.value)}
+              className="mt-2 w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/40 focus:outline-none"
+              placeholder="Muy amable, estimado. ¡Gracias!"
+            />
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+            {avisosPago.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">
+                No hay avisos de pago recibidos por WhatsApp todavía. Cuando un cliente mande una
+                foto de depósito, aparece acá para marcarlo.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {avisosPago.map((n) => {
+                  const monto = (() => {
+                    const m = String(n.cuerpo || '').match(/(?:\$|USD)\s*([\d.,]+)/i);
+                    return m ? m[1] : '';
+                  })();
+                  return (
+                    <div key={n.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-white">
+                            {n.cliente_nombre || n.destinatario}
+                          </span>
+                          <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                            {n.ruc}
+                          </span>
+                          <span className="rounded border border-white/10 px-2 py-0.5 text-[11px] uppercase text-slate-300">
+                            {n.estado}
+                          </span>
+                          {monto && (
+                            <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                              ≈ ${monto}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 whitespace-pre-line text-xs text-slate-300">
+                          {n.cuerpo}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {n.estado === 'pendiente' && (
+                          <button
+                            onClick={() => abrirPagoModal(n)}
+                            disabled={busyId === n.id}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Marcar pagado
+                          </button>
+                        )}
+                        {n.estado === 'pendiente' && (
+                          <button
+                            onClick={async () => {
+                              const ok = await enviarAckDePago(n);
+                              setFeedback(
+                                ok
+                                  ? 'Respuesta enviada al cliente.'
+                                  : 'No se pudo enviar (¿el bot está apagado?).',
+                              );
+                              setTimeout(() => setFeedback(null), 3500);
+                            }}
+                            disabled={enviandoAck}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                          >
+                            Responder «muy amable»
+                          </button>
+                        )}
+                        <button
+                          onClick={() => navigate('cobranza')}
+                          className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                        >
+                          Ir a Cobranza
+                        </button>
+                        {n.estado === 'pendiente' && (
+                          <button
+                            onClick={() => void cambiarEstado(n.id, 'cancelado')}
+                            disabled={busyId === n.id}
+                            title="Descartar aviso"
+                            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:text-rose-300"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {pagoModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+              <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-900 p-4 text-slate-200 shadow-2xl">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-white">
+                    Marcar pago · {pagoModal.client?.name || pagoModal.nota.ruc}
+                  </div>
+                  <button
+                    onClick={() => setPagoModal(null)}
+                    className="text-slate-500 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Revisá el comprobante y elegí qué se está cancelando. Se marca como pagado con la
+                  misma regla que Cobranza (no convierte en “Pagada” una declaración que no se hizo).
+                </p>
+
+                {pagoModal.client ? (
+                  pendientesDeCobro(pagoModal.client).length > 0 ? (
+                    <div className="mt-3 space-y-1.5">
+                      {pendientesDeCobro(pagoModal.client).map((d) => {
+                        const clave = `${String(d.period || '')}|${String((d as unknown as { type?: string }).type || 'IVA')}`;
+                        const monto = Number(d.amount || 0);
+                        return (
+                          <label
+                            key={clave}
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                              declSeleccionada === clave
+                                ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-100'
+                                : 'border-white/10 bg-white/[0.02] text-slate-300'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="radio"
+                                checked={declSeleccionada === clave}
+                                onChange={() => setDeclSeleccionada(clave)}
+                              />
+                              {String((d as unknown as { type?: string }).type || 'IVA').toUpperCase()}{' '}
+                              {d.period}
+                              <span className="text-slate-500">· {d.status || 'sin estado'}</span>
+                            </span>
+                            <span className="font-mono text-[11px] text-emerald-300">
+                              {monto > 0 ? `$${monto.toFixed(2)}` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                      No hay declaraciones pendientes de cobro en la ficha. Puede ser un pago de
+                      facturación/honorarios: podés marcarlo como revisado y cobrarlo en Cobranza.
+                    </p>
+                  )
+                ) : (
+                  <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                    No encontré la ficha del cliente en la web (¿fue agregado hoy?). Marcá revisado
+                    y cobralo desde Cobranza.
+                  </p>
+                )}
+
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <button
+                    onClick={() => void confirmarPago(false)}
+                    disabled={busyId === pagoModal.nota.id}
+                    className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                  >
+                    Marcar revisado
+                  </button>
+                  <button
+                    onClick={() => void confirmarPago(true)}
+                    disabled={busyId === pagoModal.nota.id}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {enviandoAck ? 'Enviando…' : 'Marcar pagado y responder'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
