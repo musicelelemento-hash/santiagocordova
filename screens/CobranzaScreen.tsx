@@ -112,7 +112,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
     } | null>(null);
 
     const [moraFilter, setMoraFilter] = useState<'all' | 'al_dia' | 'atrasado' | 'mora_critica' | 'anios_anteriores'>('all');
-    const [matrixFrequency, setMatrixFrequency] = useState<'all' | 'Mensual' | 'Semestral' | 'Popular'>('all');
+    const [matrixFrequency, setMatrixFrequency] = useState<'all' | 'Mensual' | 'Semestral' | 'Popular'>('Mensual');
     const [searchTerm, setSearchTerm] = useState('');
     const [isRecalculating, setIsRecalculating] = useState(false);
     const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
@@ -2607,6 +2607,7 @@ Saludos cordiales, SC Tributario`;
 
                             {/* Selector de Frecuencia Fiscal (Mensuales vs Semestrales) para la Matriz */}
                             {viewMode === 'matrix' && (
+                                <div className="flex flex-col gap-1.5">
                                 <div className="flex items-center p-1 bg-slate-200/70 dark:bg-[#020b14] rounded-xl border border-slate-300/50 dark:border-white/5 overflow-x-auto no-scrollbar">
                                     <button
                                         onClick={() => setMatrixFrequency('all')}
@@ -2656,6 +2657,12 @@ Saludos cordiales, SC Tributario`;
                                         <LucideIcons.Shield size={12} />
                                         <span>Popular / Anual ({clients.filter(c => getClientIvaFrequency(c) === 'Popular').length})</span>
                                     </button>
+                                </div>
+                                <p className={`px-1 text-[10px] font-semibold ${matrixFrequency === 'all' ? 'text-amber-600 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>
+                                    {matrixFrequency === 'all'
+                                        ? 'Vista mezclada: elegí Mensuales o Semestrales para cobrar sin confusiones.'
+                                        : <>Vista: <strong>{matrixFrequency === 'Popular' ? 'RIMPE Popular / Anual' : matrixFrequency}</strong> · cada cliente muestra su chip MEN/SEM, y el cobro usa el monto de su frecuencia.</>}
+                                </p>
                                 </div>
                             )}
                         </div>
@@ -3335,11 +3342,14 @@ Saludos cordiales, SC Tributario`;
                                                     </div>
                                                     <button
                                                         onClick={() => handleLiquidateColumnPeriod(p.key, p.shortLabel)}
-                                                        className="px-2 py-0.5 rounded bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white border border-[#00A896]/30 text-[8px] font-bold uppercase transition-all cursor-pointer shadow-sm active:scale-95 flex items-center gap-0.5"
-                                                        title={`Liquidar todos los cobros pendientes de ${p.label}`}
+                                                        disabled={matrixFrequency === 'all'}
+                                                        title={matrixFrequency === 'all'
+                                                            ? 'Elegí la vista Mensuales o Semestrales para cobrar toda la columna (la vista mezclada no cobra).'
+                                                            : `Liquidar todos los cobros pendientes de ${p.label}`}
+                                                        className="px-2 py-0.5 rounded bg-[#00A896]/15 hover:bg-[#00A896] text-[#00A896] hover:text-white border border-[#00A896]/30 text-[8px] font-bold uppercase transition-all cursor-pointer shadow-sm active:scale-95 flex items-center gap-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
                                                     >
                                                         <LucideIcons.Zap size={8} />
-                                                        <span>{matrixFrequency === 'Semestral' ? 'Cobrar Sem.' : matrixFrequency === 'Popular' ? 'Cobrar Renta' : 'Cobrar Mes'}</span>
+                                                        <span>{matrixFrequency === 'Semestral' ? 'Cobrar Sem.' : matrixFrequency === 'Popular' ? 'Cobrar Renta' : matrixFrequency === 'all' ? 'Elegí vista' : 'Cobrar Mes'}</span>
                                                     </button>
                                                 </div>
                                             </th>
@@ -3808,10 +3818,31 @@ Saludos cordiales, SC Tributario`;
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Contribuyente</p>
                                     <p className="text-base font-bold text-slate-900 dark:text-white uppercase font-display">{selectedCellAction.client.name}</p>
                                     <p className="text-xs font-bold text-[#00A896] mt-0.5">{selectedCellAction.client.ruc}</p>
+                                    {(() => {
+                                        const f = getClientIvaFrequency(selectedCellAction.client);
+                                        return (
+                                            <span className={`inline-block mt-1 text-[9px] font-black px-2 py-0.5 rounded border ${
+                                                f === 'Semestral'
+                                                    ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300 border-purple-500/30'
+                                                    : f === 'Popular'
+                                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30'
+                                                    : 'bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30'
+                                            }`}>
+                                                {f === 'Semestral' ? 'IVA SEMESTRAL' : f === 'Popular' ? 'RIMPE POPULAR / ANUAL' : 'IVA MENSUAL'}
+                                            </span>
+                                        );
+                                    })()}
                                 </div>
                                 <div className="text-right">
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Período Fiscal</p>
                                     <p className="text-sm font-bold text-teal-600 dark:text-teal-300 uppercase">{formatPeriodForDisplay(selectedCellAction.period)}</p>
+                                    <p className="text-[9px] font-bold text-slate-400 uppercase">
+                                        {getClientIvaFrequency(selectedCellAction.client) === 'Semestral'
+                                            ? 'Cobro semestral'
+                                            : getClientIvaFrequency(selectedCellAction.client) === 'Popular'
+                                            ? 'Cobro anual (RIMPE Popular)'
+                                            : 'Cobro mensual'}
+                                    </p>
                                 </div>
                             </div>
 
@@ -4402,11 +4433,33 @@ Saludos cordiales, SC Tributario`;
                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Cliente / Receptor</p>
                                 <h4 className="font-bold text-white uppercase font-display">{fastBillingItem.clientName}</h4>
                                 <p className="text-xs font-mono text-[#00A896]">{fastBillingItem.ruc}</p>
+                                {(() => {
+                                    const cli = clients.find(c => c.id === fastBillingItem.clientId);
+                                    const f = cli ? getClientIvaFrequency(cli) : 'Mensual';
+                                    return (
+                                        <span className={`inline-block mt-1 text-[9px] font-black px-2 py-0.5 rounded border ${
+                                            f === 'Semestral'
+                                                ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                                                : f === 'Popular'
+                                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                                : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                                        }`}>
+                                            {f === 'Semestral' ? 'IVA SEMESTRAL' : f === 'Popular' ? 'RIMPE POPULAR / ANUAL' : 'IVA MENSUAL'}
+                                        </span>
+                                    );
+                                })()}
                             </div>
                             <div className="text-left md:text-right">
                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Monto de Honorarios</p>
                                 <p className="text-2xl font-black text-[#00A896]">${fastBillingItem.amount.toFixed(2)}</p>
                                 <p className="text-xs text-slate-400 font-bold uppercase">Período: {formatPeriodForDisplay(fastBillingItem.period)}</p>
+                                <p className="text-[9px] text-slate-500 font-bold uppercase">
+                                    {(() => {
+                                        const cli = clients.find(c => c.id === fastBillingItem.clientId);
+                                        const f = cli ? getClientIvaFrequency(cli) : 'Mensual';
+                                        return f === 'Semestral' ? 'Cobro semestral' : f === 'Popular' ? 'Cobro anual' : 'Cobro mensual';
+                                    })()}
+                                </p>
                             </div>
                         </div>
 
