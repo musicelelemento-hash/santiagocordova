@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { Client, DeclarationStatus, ReceiptData, TaxRegime, ServiceFeesConfig, ReminderConfig, BusinessProfile, FinancialItem } from '../types';
-import { getDueDateForPeriod, formatPeriodForDisplay, getPeriod, safeFormat } from '../services/sri';
+import { getDueDateForPeriod, formatPeriodForDisplay, getPeriod, safeFormat, presentacionDePeriodo } from '../services/sri';
 import { getClientServiceFee, isCourtesyClient } from '../services/clientService';
 import { calcularCapacidad, formatearBytes } from '../services/capacity';
 import { isPeriodBeforeClientStart, isDeclared, isPaid, getActivePeriodsForClient, getClientDebtSummary, arePeriodsEqual, estadoAlCobrar } from '../services/complianceEngine';
@@ -3340,6 +3340,11 @@ Saludos cordiales, SC Tributario`;
                                                         <span className="text-slate-900 dark:text-white font-black">{p.shortLabel}</span>
                                                         <span className="text-[9px] text-teal-600 dark:text-teal-400 font-bold">{p.year}</span>
                                                     </div>
+                                                    {presentacionDePeriodo(p.key) && (
+                                                        <span className="text-[8px] font-normal normal-case tracking-normal text-slate-500 dark:text-slate-500">
+                                                            se presenta en {presentacionDePeriodo(p.key)}
+                                                        </span>
+                                                    )}
                                                     <button
                                                         onClick={() => handleLiquidateColumnPeriod(p.key, p.shortLabel)}
                                                         disabled={matrixFrequency === 'all'}
@@ -3843,6 +3848,11 @@ Saludos cordiales, SC Tributario`;
                                             ? 'Cobro anual (RIMPE Popular)'
                                             : 'Cobro mensual'}
                                     </p>
+                                    {presentacionDePeriodo(selectedCellAction.period) && (
+                                        <p className="text-[9px] text-slate-500">
+                                            Se presenta en {presentacionDePeriodo(selectedCellAction.period)}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 
@@ -4453,6 +4463,11 @@ Saludos cordiales, SC Tributario`;
                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Monto de Honorarios</p>
                                 <p className="text-2xl font-black text-[#00A896]">${fastBillingItem.amount.toFixed(2)}</p>
                                 <p className="text-xs text-slate-400 font-bold uppercase">Período: {formatPeriodForDisplay(fastBillingItem.period)}</p>
+                                {presentacionDePeriodo(fastBillingItem.period) && (
+                                    <p className="text-[9px] text-slate-500 font-bold uppercase">
+                                        Se presenta en {presentacionDePeriodo(fastBillingItem.period)}
+                                    </p>
+                                )}
                                 <p className="text-[9px] text-slate-500 font-bold uppercase">
                                     {(() => {
                                         const cli = clients.find(c => c.id === fastBillingItem.clientId);

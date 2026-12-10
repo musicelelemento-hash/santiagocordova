@@ -311,6 +311,31 @@ export const getDaysUntilDue = (dueDate: Date | null): number | null => {
     return differenceInCalendarDays(target, today);
 }
 
+/** Cuándo se presenta el período: mensual → mes siguiente; S1 → julio; S2 → enero del año siguiente. */
+export const presentacionDePeriodo = (period: string): string => {
+    const p = String(period || '').trim();
+    const meses = [
+        'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+        'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    const mensual = p.match(/^(\d{4})-(\d{2})$/);
+    if (mensual) {
+        const y = Number(mensual[1]);
+        const mes = Number(mensual[2]);
+        if (mes >= 1 && mes <= 12) {
+            const siguiente = new Date(y, mes, 1); // índice mes = mes siguiente
+            return `${meses[siguiente.getMonth()]} ${siguiente.getFullYear()}`;
+        }
+    }
+    const semestral = p.match(/^(\d{4})-S([12])$/i);
+    if (semestral) {
+        return semestral[2] === '1'
+            ? `julio ${semestral[1]}`
+            : `enero ${Number(semestral[1]) + 1}`;
+    }
+    return '';
+};
+
 export const formatPeriodForDisplay = (period: string): string => {
     if (!period) return 'N/A';
     // Normalizar formato semestral alternativo (2025-2S -> 2025-S2) para compatibilidad con datos históricos
