@@ -281,9 +281,37 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
     [clients, periodo, diaClave]
   );
 
+  const notaPresentacion = useMemo(() => {
+    const [y, m] = periodo.split('-').map(Number);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return '';
+    const nombres = [
+      'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    const fecha = new Date(y, m, 1); // índice m = mes siguiente
+    return `${nombres[fecha.getMonth()]} ${fecha.getFullYear()}`;
+  }, [periodo]);
+
   const sugerencia = useMemo(() => sugerenciaDelMes(resumen), [resumen]);
 
-  /** Clientes semestrales: planificación para enero (la orden semestral de la extensión va aparte). */
+  /** Clave del semestre que corresponde presentar ahora (S1 → julio, S2 → enero del año siguiente). */
+  const semestreActual = useMemo(() => {
+    const hoy = new Date();
+    const y = hoy.getFullYear();
+    return hoy.getMonth() + 1 <= 6 ? `${y}-S1` : `${y}-S2`;
+  }, []);
+
+  const nombreSemestre = (clave: string) => {
+    const [y, s] = clave.split('-');
+    return `${s === 'S1' ? '1er' : '2do'} semestre ${y}`;
+  };
+
+  const presentacionSemestre = (clave: string) => {
+    const [y, s] = clave.split('-');
+    return s === 'S1' ? `julio ${y}` : `enero ${Number(y) + 1}`;
+  };
+
+  /** Clientes semestrales: muestra el semestre que se declara en enero/julio, no un «pagado» viejo. */
   const semestrales = useMemo(() => {
     const lista = (clients || []).filter((c) => {
       const f = String(c.taxProfile?.ivaFrequency || '');
@@ -293,21 +321,31 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
     });
     return lista
       .map((c) => {
-        const decls = [...(c.declarations || [])].sort((a, b) =>
-          String(b.period || '').localeCompare(String(a.period || '')),
-        );
-        const ultima = decls[0] as
-          | (typeof decls)[number] & { proof_file?: { url?: string; content?: string } }
-          | undefined;
+        const decls = [...(c.declarations || [])];
+        const delSemestre = decls.find((d) => String(d.period || '') === semestreActual);
+        const s1 = decls.find((d) => String(d.period || '') === `${semestreActual.slice(0, 4)}-S1`);
+        const s2 = decls.find((d) => String(d.period || '') === `${semestreActual.slice(0, 4)}-S2`);
+        const pdf = (d: (typeof decls)[number] | undefined) =>
+          Boolean(
+            (d as unknown as { proof_file?: { url?: string; content?: string } })?.proof_file?.url ||
+              (d as unknown as { proof_file?: { content?: string } })?.proof_file?.content,
+          );
         return {
           cliente: c,
-          periodoUltimo: ultima?.period ? String(ultima.period) : '',
-          estado: String((ultima as unknown as { status?: string })?.status || 'sin declarar'),
-          conPdf: Boolean(ultima?.proof_file?.url || ultima?.proof_file?.content),
+          declarado: Boolean(delSemestre),
+          conPdf: pdf(delSemestre),
+          pagado: Boolean(delSemestre?.is_paid),
+          estado: String(
+            (delSemestre as unknown as { status?: string } | undefined)?.status || 'sin declarar',
+          ),
+          s1: s1 ? { pagado: Boolean(s1.is_paid), pdf: pdf(s1) } : null,
+          s2: s2 ? { pagado: Boolean(s2.is_paid), pdf: pdf(s2) } : null,
+          s1Clave: `${semestreActual.slice(0, 4)}-S1`,
+          s2Clave: `${semestreActual.slice(0, 4)}-S2`,
         };
       })
       .sort((a, b) => String(a.cliente.name || '').localeCompare(String(b.cliente.name || ''), 'es'));
-  }, [clients]);
+  }, [clients, semestreActual]);
   const promedio = useMemo(() => promedioPorClienteMs(historial), [historial]);
   const estimadoRestante = useMemo(
     () => estimarMsRestantes(resumen.listos.length, historial),
@@ -1011,12 +1049,11 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
 
       <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.06] px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[11px] font-bold text-violet-200">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-violet-200">
             <CalendarClock size={13} />
             Semestrales: {semestrales.length} en cartera
             <span className="text-[10px] font-normal text-slate-400">
-              · preparación para enero (el bucle semestral se ejecuta cuando la extensión tenga la
-              orden semestral)
+              · {nombreSemestre(semestreActual)} se declara en {presentacionSemestre(semestreActual)}
             </span>
           </div>
           <button
@@ -1027,21 +1064,32 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
             {mostrarSemestral ? 'Ocultar' : 'Ver estado'}
           </button>
         </div>
+        <p className="mt-1 text-[10px] text-slate-500">
+          El 1er semestre (enero–junio) se declara en julio; el 2do semestre (julio–diciembre) se
+          declara en enero del año siguiente. El período mensual de diciembre también se declara en
+          enero.
+        </p>
 
         {mostrarSemestral && (
           <div className="mt-2 space-y-1.5">
             <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
               <span>
-                Con PDF del último período:{' '}
-                <strong className="text-emerald-300">
-                  {semestrales.filter((s) => s.conPdf).length}
+                Declarados del semestre:{' '}
+                <strong className="text-sky-300">
+                  {semestrales.filter((s) => s.declarado).length}
                 </strong>{' '}
                 / {semestrales.length}
               </span>
               <span>
-                Declarados:{' '}
-                <strong className="text-sky-300">
-                  {semestrales.filter((s) => Boolean(s.periodoUltimo)).length}
+                Con PDF:{' '}
+                <strong className="text-emerald-300">
+                  {semestrales.filter((s) => s.conPdf).length}
+                </strong>
+              </span>
+              <span>
+                Pagados:{' '}
+                <strong className="text-amber-300">
+                  {semestrales.filter((s) => s.pagado).length}
                 </strong>
               </span>
             </div>
@@ -1060,7 +1108,7 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
                       {s.cliente.name}
                     </span>
                     <span className="font-mono text-[10px] text-slate-500">
-                      {s.periodoUltimo || 'sin declarar'}
+                      {semestreActual}
                     </span>
                     <span className="rounded bg-white/5 px-1.5 py-0.5 text-[9px] uppercase text-slate-300">
                       {s.estado}
@@ -1074,6 +1122,11 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
                     >
                       {s.conPdf ? 'PDF' : 'falta PDF'}
                     </span>
+                    <span className="text-[9px] text-slate-500">
+                      {s.s1 ? `S1: ${s.s1.pagado ? 'pagada' : 'pendiente'}` : 'S1: —'}
+                      {' · '}
+                      {s.s2 ? `S2: ${s.s2.pdf ? 'con PDF' : 'declarada'}` : 'S2: sin declarar'}
+                    </span>
                   </div>
                 ))
               )}
@@ -1083,7 +1136,14 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
       </div>
 
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        {selectorPeriodo}
+        <div className="flex items-center gap-2 flex-wrap">
+          {selectorPeriodo}
+          {notaPresentacion && (
+            <span className="text-[10px] font-mono text-slate-500">
+              · se declara en {notaPresentacion}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
           <Gauge size={11} />
           {resumen.total} en cartera · {resumen.sujetos} sujetos del mes

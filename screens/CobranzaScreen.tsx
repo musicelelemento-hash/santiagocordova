@@ -2661,7 +2661,7 @@ Saludos cordiales, SC Tributario`;
                                 <p className={`px-1 text-[10px] font-semibold ${matrixFrequency === 'all' ? 'text-amber-600 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>
                                     {matrixFrequency === 'all'
                                         ? 'Vista mezclada: elegí Mensuales o Semestrales para cobrar sin confusiones.'
-                                        : <>Vista: <strong>{matrixFrequency === 'Popular' ? 'RIMPE Popular / Anual' : matrixFrequency}</strong> · cada cliente muestra su chip MEN/SEM, y el cobro usa el monto de su frecuencia.</>}
+                                        : <>Vista: <strong>{matrixFrequency === 'Popular' ? 'RIMPE Popular / Anual' : matrixFrequency}</strong> · cada cliente muestra su chip MEN/SEM y el cobro usa su frecuencia. <span className="font-normal">S1 se declara en julio, S2 en enero del año siguiente; diciembre mensual se declara en enero.</span></>}
                                 </p>
                                 </div>
                             )}
