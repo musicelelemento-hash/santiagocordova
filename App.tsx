@@ -925,6 +925,7 @@ const [appState, setAppState] = useState<AppState>(() => {
           activeScreen={activeScreen}
           navItems={navItems}
           onQuickManagement={() => setIsUploadModalOpen(true)}
+          onNewClient={() => setIsGlobalNewClientOpen(true)}
           onLogout={() => setShowLogoutConfirm(true)}
           cloudStatus={syncStatusForUi}
           cloudErrorMessage={cloudErrorMessage}

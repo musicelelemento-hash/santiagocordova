@@ -8,6 +8,7 @@ import {
     Calendar, TrendingUp, ShieldCheck, FileSpreadsheet,
     DollarSign, Briefcase, FileCheck, Layers, Award,
     LayoutGrid, Box, Coins, PiggyBank, ShoppingCart, ArrowRightLeft,
+    MessageCircle, Bell, Activity,
     Volume2
 , Sun, Rocket } from 'lucide-react';
 import { Client } from '../types';
@@ -41,9 +42,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const placeholders = [
         "Buscar cliente por nombre o RUC...",
-        "Escribe 'Dashboard' o 'Inicio'...",
-        "Escribe 'Firmas' o 'Facturación'...",
-        "Escribe 'Cobranza' o 'Reportes'...",
+        "Escribe 'Bucle' o 'Hoy'...",
+        "Escribe 'Firmas' o 'Facturación SC'...",
+        "Escribe 'Cobranza' o 'WhatsApp'...",
         "Presiona 'Enter' para seleccionar...",
         "Pulsa 'Esc' para cerrar comando..."
     ];
@@ -62,18 +63,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     const ALL_NAV_ITEMS = [
         { id: 'nav-hoy', type: 'nav', label: 'Hoy (inicio)', screen: 'hoy', icon: <Sun size={18} className="text-[#04B17B]" /> },
+        { id: 'nav-bucle', type: 'nav', label: 'Bucle Mensual (declaraciones)', screen: 'bucle', icon: <Activity size={18} className="text-[#00A896]" /> },
         { id: 'nav-crecer', type: 'nav', label: 'Crecer: anuncios, volantes y meta 3.000', screen: 'crecer', icon: <Rocket size={18} className="text-[#2B6AFF]" /> },
-        { id: 'nav-dash', type: 'nav', label: 'Dashboard Principal', screen: 'home', icon: <LayoutDashboard size={18} className="text-[#00A896]" /> },
+        { id: 'nav-dash', type: 'nav', label: 'Panel avanzado (métricas)', screen: 'home', icon: <LayoutDashboard size={18} className="text-[#00A896]" /> },
         { id: 'nav-declaraciones', type: 'nav', label: 'Declaraciones SRI (Matriz Fiscal)', screen: 'declaraciones', icon: <LayoutGrid size={18} className="text-[#00A896]" /> },
         { id: 'nav-clients', type: 'nav', label: 'Expedientes de Clientes', screen: 'clients', icon: <Users size={18} className="text-[#2B6AFF]" /> },
-        { id: 'nav-firmas', type: 'nav', label: 'Gestor de Firmas .P12', screen: 'firmas', icon: <KeyRound size={18} className="text-[#C9A96E]" /> },
-        { id: 'nav-facturacion', type: 'nav', label: 'Facturación SRI & Nueva Luz 3.0', screen: 'sri_facturacion', icon: <Zap size={18} className="text-[#00A896]" /> },
+        { id: 'nav-whatsapp', type: 'nav', label: 'WhatsApp: envíos, pagos y conversaciones', screen: 'whatsapp', icon: <MessageCircle size={18} className="text-emerald-400" /> },
+        { id: 'nav-notificaciones', type: 'nav', label: 'Notificaciones y avisos', screen: 'notificaciones', icon: <Bell size={18} className="text-amber-400" /> },
+        { id: 'nav-firmas', type: 'nav', label: 'Firmas Electrónicas (.p12)', screen: 'firmas', icon: <KeyRound size={18} className="text-[#C9A96E]" /> },
+        { id: 'nav-facturacion', type: 'nav', label: 'Facturación SC (interno)', screen: 'sri_facturacion', icon: <Zap size={18} className="text-[#00A896]" /> },
         { id: 'nav-cobranza', type: 'nav', label: 'Cartera y Cobranzas', screen: 'cobranza', icon: <Wallet size={18} className="text-rose-400" /> },
-        { id: 'nav-facturadores', type: 'nav', label: 'Facturadores Electrónicos', screen: 'facturadores', icon: <FileSpreadsheet size={18} className="text-[#00A896]" /> },
+        { id: 'nav-facturadores', type: 'nav', label: 'Ventas: Facturadores & Llenado', screen: 'facturadores', icon: <FileSpreadsheet size={18} className="text-[#00A896]" /> },
         { id: 'nav-tasks', type: 'nav', label: 'Tareas & Órdenes Tácticas', screen: 'tasks', icon: <Briefcase size={18} className="text-amber-400" /> },
         { id: 'nav-calendar', type: 'nav', label: 'Calendario Fiscal SRI', screen: 'calendar', icon: <Calendar size={18} className="text-indigo-400" /> },
         { id: 'nav-crm', type: 'nav', label: 'Pipeline CRM de Clientes', screen: 'crm_pipeline', icon: <Layers size={18} className="text-[#2B6AFF]" /> },
-        { id: 'nav-cotizaciones', type: 'nav', label: 'Cotizaciones de Servicios', screen: 'cotizaciones', icon: <DollarSign size={18} className="text-emerald-400" /> },
+        { id: 'nav-cotizaciones', type: 'nav', label: 'Cotizaciones de venta', screen: 'cotizaciones', icon: <DollarSign size={18} className="text-emerald-400" /> },
         { id: 'nav-reports', type: 'nav', label: 'Reportes & Analítica IA', screen: 'reports', icon: <TrendingUp size={18} className="text-teal-400" /> },
         { id: 'nav-caja-chica', type: 'nav', label: 'Caja Chica TPV', screen: 'caja_chica', icon: <PiggyBank size={18} className="text-emerald-400" /> },
         { id: 'nav-web-orders', type: 'nav', label: 'Tienda Web & Órdenes', screen: 'web_orders', icon: <ShoppingCart size={18} className="text-[#2B6AFF]" /> },

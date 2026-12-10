@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import InstallAppButton from './InstallAppButton';
-import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, Search, X, UserPlus } from 'lucide-react';
 import { Screen, Theme } from '../../types';
 import { SystemPulse } from './SystemPulse';
 
@@ -21,6 +21,7 @@ interface SidebarProps {
     activeScreen: Screen;
     navItems: NavItem[];
     onQuickManagement: () => void;
+    onNewClient?: () => void;
     onLogout: () => void;
     cloudStatus: 'idle' | 'loading' | 'saving' | 'saved' | 'error' | 'offline';
     /** Motivo real del último fallo de guardado en la nube (se muestra como tooltip). */
@@ -46,11 +47,36 @@ export const NAV_GROUPS: { label: string; screens: string[] }[] = [
     { label: 'Sistema & Auditoría', screens: ['reports', 'migracion_zifact', 'audit_log', 'settings', 'services'] },
 ];
 
+/** Descripción corta para el tooltip: desambigua módulos de nombre parecido. */
+const NAV_TITLES: Record<string, string> = {
+    hoy: 'Resumen del día y prioridades',
+    bucle: 'Ciclo mensual de declaraciones (y semestrales)',
+    declaraciones: 'Matriz de obligaciones y avance del período',
+    clients: 'Directorio y expedientes de clientes',
+    cobranza: 'Honorarios, deudas, pagos y facturación',
+    whatsapp: 'Envíos de PDFs, pagos y conversaciones',
+    notificaciones: 'Bandeja de avisos y teléfonos pendientes',
+    tasks: 'Tareas y agenda',
+    firmas: 'Bóveda de firmas electrónicas .p12 de clientes',
+    sri_facturacion: 'Uso interno: emitir los comprobantes de SC Tributario',
+    caja_chica: 'Punto de venta y caja chica',
+    facturadores: 'Ventas: facturadores electrónicos, firmas y llenado de facturas',
+    cotizaciones: 'Cotizaciones de venta',
+    home: 'Panel avanzado con métricas y análisis',
+    crm_pipeline: 'Embudo de clientes nuevos',
+    web_orders: 'Tienda web y órdenes',
+    reports: 'Reportes y analítica',
+    audit_log: 'Registro de auditoría',
+    settings: 'Configuración del sistema',
+    services: 'Catálogo de servicios',
+};
+
 export const Sidebar: React.FC<SidebarProps> = ({
     onNavigate,
     activeScreen,
     navItems,
     onQuickManagement,
+    onNewClient,
     onLogout,
     cloudStatus,
     cloudErrorMessage,
@@ -153,7 +179,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
                 <button
                     onClick={() => onNavigate(screen)}
-                    title={isCollapsed ? label : undefined}
+                    title={NAV_TITLES[screen] || (isCollapsed ? label : undefined)}
                     aria-current={isActive ? 'page' : undefined}
                     data-firmas={isFirmas ? '1' : undefined}
                     style={{ ['--i' as any]: Math.min(ordenItems.get(screen) ?? 0, 24) }}
@@ -356,7 +382,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <span className={`text-[9px] font-bold uppercase tracking-[0.25em] font-mono ${
                             theme === 'dark' ? 'text-slate-500' : 'text-slate-400'
                         }`}>
-                            Acciones de Mando
+                            Acciones rápidas
                         </span>
                         <div className={`flex-1 h-px ${theme === 'dark' ? 'bg-white/5' : 'bg-slate-200'}`} />
                     </div>
@@ -368,7 +394,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className={`flex flex-col gap-1 ${isCollapsed ? 'w-full items-center' : ''}`}>
                     <button
                         onClick={onQuickManagement}
-                        title={isCollapsed ? "Gestión Inmediata" : undefined}
+                        title={isCollapsed ? "Subir documentos" : "Subir documentos de clientes (SRI, comprobantes, firmas)"}
                         className={`
                             group flex items-center rounded-2xl border transition-all duration-300
                             ${isCollapsed ? 'w-10 h-10 justify-center p-0' : 'px-3.5 py-2.5 gap-3'}
@@ -380,9 +406,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     >
                         <Zap size={15} className="transition-transform group-hover:scale-110 flex-shrink-0 text-[#00A896]" />
                         <span className={`text-[11px] font-semibold tracking-wide transition-all duration-300 font-sans ${isCollapsed ? 'opacity-0 w-0 h-0 overflow-hidden' : ''}`}>
-                            Gestión Inmediata
+                            Subir documentos
                         </span>
                     </button>
+
+                    {onNewClient && (
+                        <button
+                            onClick={onNewClient}
+                            title={isCollapsed ? "Nuevo cliente" : "Crear expediente de cliente nuevo"}
+                            className={`
+                                group flex items-center rounded-2xl border transition-all duration-300
+                                ${isCollapsed ? 'w-10 h-10 justify-center p-0' : 'px-3.5 py-2.5 gap-3'}
+                                ${theme === 'dark'
+                                    ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10 hover:border-[#00A896]/40'
+                                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 hover:border-slate-300'
+                                }
+                            `}
+                        >
+                            <UserPlus size={15} className="transition-transform group-hover:scale-110 flex-shrink-0 text-[#00A896]" />
+                            <span className={`text-[11px] font-semibold tracking-wide transition-all duration-300 font-sans ${isCollapsed ? 'opacity-0 w-0 h-0 overflow-hidden' : ''}`}>
+                                Nuevo cliente
+                            </span>
+                        </button>
+                    )}
 
                     {migracionZifactItem?.onClick && (
                         <button
