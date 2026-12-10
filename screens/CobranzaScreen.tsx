@@ -3841,7 +3841,21 @@ Saludos cordiales, SC Tributario`;
 
                             <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex justify-between items-center">
                                 <span className="text-xs text-slate-500 dark:text-slate-400 uppercase font-bold">Honorario Asignado</span>
-                                <span className="text-2xl font-black text-amber-500 dark:text-amber-300 font-mono">${selectedCellAction.amount.toFixed(2)} USD</span>
+                                <div className="text-right">
+                                    <span className="text-2xl font-black text-amber-500 dark:text-amber-300 font-mono">${selectedCellAction.amount.toFixed(2)} USD</span>
+                                    {(() => {
+                                        const req = selectedCellAction.client.taxProfile?.requiresIce;
+                                        const base = selectedCellAction.client.fee_structure?.monthly;
+                                        if (!req || typeof base !== 'number') return null;
+                                        const extra = Number((selectedCellAction.amount - base).toFixed(2));
+                                        if (extra <= 0) return null;
+                                        return (
+                                            <p className="text-[9px] text-slate-400 dark:text-slate-500">
+                                                Base ${base.toFixed(2)} + ICE/anexo ${extra.toFixed(2)}
+                                            </p>
+                                        );
+                                    })()}
+                                </div>
                             </div>
                         </div>
 
