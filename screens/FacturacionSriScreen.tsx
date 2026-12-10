@@ -14,7 +14,7 @@ import { getClientServiceFee } from '../services/clientService';
 import { formatPeriodForDisplay, isFuturePeriod, getClientIvaFrequency } from '../services/sri';
 import { db } from '../services/db';
 import { SupabaseService } from '../services/supabaseClientService';
-import { DEFAULT_FACTURACION_API_TOKEN, FACTURACION_API_TOKEN, getFacturacionApiToken, setFacturacionApiToken, isValidApiToken } from '../services/facturacionApi';
+import { DEFAULT_FACTURACION_API_TOKEN, FACTURACION_API_TOKEN, getFacturacionApiToken, setFacturacionApiToken, isValidApiToken, RUC_PROVEEDOR_FACTURACION, ETIQUETA_RUC_PROVEEDOR, inyectarRucProveedorEnXml } from '../services/facturacionApi';
 import { SalesComboModal } from '../components/features/SalesComboModal';
 import { VentaOcasionalForm } from '../components/features/VentaOcasionalForm';
 import { useToast } from '../context/ToastContext';
@@ -197,7 +197,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
     if (stored === '2' || stored === '3') return stored;
     return '0'; // General (valor por defecto seguro, IVA 15%)
   });
-  const [softwareProviderRuc, setSoftwareProviderRuc] = useState(() => localStorage.getItem('sc_software_provider_ruc') || '0705787745001');
+  const [softwareProviderRuc, setSoftwareProviderRuc] = useState(() => localStorage.getItem('sc_software_provider_ruc') || RUC_PROVEEDOR_FACTURACION);
   const [ambiente, setAmbienteState] = useState<'1' | '2'>(() => (localStorage.getItem('sc_emisor_ambiente') as '1' | '2') || '2'); // Default a 2 (Producción) si el usuario ya está facturando
 
   const setAmbiente = (newAmbiente: '1' | '2') => {
@@ -304,7 +304,10 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
           if (remote.lastSeqFactura) { setLastSeqFactura(remote.lastSeqFactura); localStorage.setItem('sc_sri_last_seq_factura', String(remote.lastSeqFactura)); }
           if (remote.lastSeqRetencion) { setLastSeqRetencion(remote.lastSeqRetencion); localStorage.setItem('sc_sri_last_seq_retencion', String(remote.lastSeqRetencion)); }
           if (remote.emisorLogo) { setEmisorLogo(remote.emisorLogo); localStorage.setItem('sc_emisor_logo', remote.emisorLogo); }
-          if (remote.softwareProviderRuc) { setSoftwareProviderRuc(remote.softwareProviderRuc); localStorage.setItem('sc_software_provider_ruc', remote.softwareProviderRuc); }
+          if (remote.softwareProviderRuc && /^\d{13}$/.test(String(remote.softwareProviderRuc))) {
+            setSoftwareProviderRuc(String(remote.softwareProviderRuc));
+            localStorage.setItem('sc_software_provider_ruc', String(remote.softwareProviderRuc));
+          }
 
           if (remote.p12Base64) return; // Si vino de la nube, finalizamos exitosamente
         }
@@ -321,7 +324,10 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
         const expiry = (await db.getLocal('sc_sri_p12_expiry')) || localStorage.getItem('sc_sri_p12_expiry') || '';
         const subject = (await db.getLocal('sc_sri_p12_subject')) || localStorage.getItem('sc_sri_p12_subject') || '';
         const owner = (await db.getLocal('sc_sri_p12_owner')) || localStorage.getItem('sc_sri_p12_owner') || '';
-        const localSoftwareProviderRuc = (await db.getLocal('sc_software_provider_ruc')) || localStorage.getItem('sc_software_provider_ruc') || '0705787745001';
+        const guardadoSoftwareProviderRuc = (await db.getLocal('sc_software_provider_ruc')) || localStorage.getItem('sc_software_provider_ruc') || RUC_PROVEEDOR_FACTURACION;
+        const localSoftwareProviderRuc = /^\d{13}$/.test(String(guardadoSoftwareProviderRuc))
+          ? String(guardadoSoftwareProviderRuc)
+          : RUC_PROVEEDOR_FACTURACION;
         setSoftwareProviderRuc(localSoftwareProviderRuc);
         
         setP12FileBase64(base64);
@@ -1626,7 +1632,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
           regimen: emisorRegimen
         },
         infoAdicional: {
-          'RUC Proveedor': softwareProviderRuc || '0705787745001',
+          [ETIQUETA_RUC_PROVEEDOR]: softwareProviderRuc || RUC_PROVEEDOR_FACTURACION,
           telefono: buyerPhone || '0999999999',
           email: buyerEmail || 'cliente@example.com',
           direccion: buyerAddress || ''
@@ -1763,6 +1769,14 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
         if (!currentXml) throw new Error('La API no devolvió el XML generado. Revise los logs del servidor.');
         setGeneratedXml(currentXml);
         addLog(`XML generado correctamente en el backend (${currentXml.length} bytes)`, 'success');
+      }
+
+      // RUC del proveedor de facturación (obligatorio por Resolución SRI):
+      // el backend desplegado aún no lo inserta, así que lo agregamos antes de firmar.
+      currentXml = inyectarRucProveedorEnXml(currentXml, softwareProviderRuc);
+      setGeneratedXml(currentXml);
+      if (!/RUC Proveedor/i.test(currentXml)) {
+        addLog('Aviso: no se pudo incluir el RUC Proveedor Facturación Electrónica.', 'warn');
       }
 
       // Step 2: Sign XML
@@ -3492,7 +3506,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
 
                   <div>
                     <label className="block text-[9px] font-black uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1.5">
-                      RUC Proveedor Software
+                      RUC Proveedor Facturación Electrónica
                       <span className="text-[8px] bg-amber-500/10 text-amber-500 font-bold px-1.5 py-0.5 rounded border border-amber-500/20">SRI Res. NAC-027</span>
                     </label>
                     <input
@@ -3502,7 +3516,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
                         setSoftwareProviderRuc(e.target.value);
                         localStorage.setItem('sc_software_provider_ruc', e.target.value);
                       }}
-                      placeholder="0705787745001"
+                      placeholder={RUC_PROVEEDOR_FACTURACION}
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl text-xs font-mono font-semibold outline-none focus:border-primary text-slate-800 dark:text-slate-100"
                     />
                   </div>

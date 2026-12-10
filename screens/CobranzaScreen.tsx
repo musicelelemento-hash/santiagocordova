@@ -23,7 +23,7 @@ import { useCampaignContext } from '../hooks/useCampaignContext';
 import { CampaignBanner } from '../components/ui/CampaignBanner';
 import { db } from '../services/db';
 import { SupabaseService } from '../services/supabaseClientService';
-import { getFacturacionApiToken } from '../services/facturacionApi';
+import { getFacturacionApiToken, RUC_PROVEEDOR_FACTURACION, ETIQUETA_RUC_PROVEEDOR, inyectarRucProveedorEnXml } from '../services/facturacionApi';
 import { downloadStoredFile } from '../services/fileService';
 import { downloadRidePdf, openRidePdfDirect, viewRideInNewWindow, buildWhatsAppInvoiceUrl, RideComprobanteData } from '../services/rideService';
 
@@ -339,7 +339,7 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                 ],
                 infoAdicional: {
                     campoAdicional: [
-                        { name: 'RUC Proveedor', value: localStorage.getItem('sc_software_provider_ruc') || '0705787745001' },
+                        { name: ETIQUETA_RUC_PROVEEDOR, value: localStorage.getItem('sc_software_provider_ruc') || RUC_PROVEEDOR_FACTURACION },
                         { name: 'Email', value: buyerEmail },
                         { name: 'Telefono', value: buyerPhone || '0999999999' }
                     ]
@@ -358,30 +358,10 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
             const activeBase64 = p12Base64 || (await db.getLocal('sc_sri_p12_base64')) || localStorage.getItem('sc_sri_p12_base64') || '';
             const activePassword = p12Password || '';
 
-            // Intentar endpoint agrupado /facturacion/generar-firmar en Render
+            // El backend desplegado aún no agrega el RUC del proveedor de facturación
+            // en infoAdicional. Generamos el XML, lo inyectamos y recién después firmamos
+            // (no usamos /generar-firmar porque firmaría un XML sin el campo legal).
             let signedSuccess = false;
-            try {
-                const genSignRes = await fetch(`${apiUrl}${apiPrefix}/facturacion/generar-firmar`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Authorization': apiToken },
-                    body: JSON.stringify({
-                        tipo: 'factura',
-                        data: payload.data,
-                        certificado_p12_base64: activeBase64,
-                        clave: activePassword
-                    })
-                });
-                if (genSignRes.ok) {
-                    const genSignData = await genSignRes.json();
-                    if (genSignData.status && genSignData.data?.xml) {
-                        currentXml = genSignData.data.xml;
-                        signedSuccess = true;
-                        log("XML generado y firmado en Render con éxito (1 round-trip).");
-                    }
-                }
-            } catch (e) {
-                console.warn('[Cobranza] Fallback a endpoints individuales:', e);
-            }
 
             // Fallback a endpoints individuales
             if (!signedSuccess) {
@@ -400,7 +380,10 @@ export const CobranzaScreen: React.FC<CobranzaScreenProps> = ({
                     let errDetail = resData?.message || resData?.error || response.statusText;
                     throw new Error(`Error en API al generar XML: ${errDetail}`);
                 }
-                currentXml = resData.data?.xml || resData.xml;
+                currentXml = inyectarRucProveedorEnXml(
+                    resData.data?.xml || resData.xml || '',
+                    localStorage.getItem('sc_software_provider_ruc') || RUC_PROVEEDOR_FACTURACION,
+                );
 
                 log("Firmando XML digitalmente...");
                 const signRes = await fetch(`${apiUrl}${apiPrefix}/facturacion/firmar`, {
