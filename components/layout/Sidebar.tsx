@@ -1,6 +1,6 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import InstallAppButton from './InstallAppButton';
-import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, ShoppingBag } from 'lucide-react';
+import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, ShoppingBag, Search, X } from 'lucide-react';
 import { Screen, Theme } from '../../types';
 import { SystemPulse } from './SystemPulse';
 
@@ -117,6 +117,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         groupedNav.push({ label: 'Módulos', items: remaining });
     }
 
+    // Buscador del menú (25+ módulos: escribir es más rápido que bajar).
+    const [busqueda, setBusqueda] = useState('');
+    const normalizar = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = normalizar(busqueda.trim());
+    const gruposVisibles = useMemo(() => {
+        if (!q) return groupedNav;
+        return groupedNav
+            .map(g => ({
+                ...g,
+                items: g.items.filter(i => normalizar(`${i.label} ${i.screen}`).includes(q)),
+            }))
+            .filter(g => g.items.length > 0);
+    }, [groupedNav, q]);
+
     // Posición de cada ítem para la entrada escalonada.
     const ordenItems = new Map<string, number>();
     groupedNav.forEach(g => g.items.forEach(i => ordenItems.set(i.screen, ordenItems.size)));
@@ -150,7 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         ${isSubItem && !isCollapsed ? 'ml-3 w-[calc(100%-0.75rem)] border-l border-[#00A896]/30 rounded-l-none pl-3' : ''}
                         ${isActive
                             ? isDark
-                                ? 'bg-gradient-to-r from-[#00A896]/20 via-[#00A896]/10 to-transparent text-white border border-[#00A896]/40 shadow-[0_0_20px_rgba(0,168,150,0.15)] font-semibold'
+                                ? 'bg-[#00A896]/12 text-white border border-[#00A896]/30 font-semibold'
                                 : 'bg-slate-900 text-white border border-slate-800 shadow-md font-semibold'
                             : isDark
                                 ? 'text-slate-400 hover:bg-white/5 hover:text-slate-100 border border-transparent'
@@ -277,7 +291,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     style={{ transform: `translateY(${indicador.y}px)`, opacity: indicador.ok ? 1 : 0 }}
                 />
 
-                {groupedNav.map((group, gIdx) => (
+                {!isCollapsed && (
+                    <div className="relative mb-2 px-0.5">
+                        <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                        <input
+                            value={busqueda}
+                            onChange={(e) => setBusqueda(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Escape') setBusqueda('');
+                            }}
+                            placeholder="Buscar menú…"
+                            aria-label="Buscar en el menú"
+                            className={`w-full rounded-xl border py-2 pl-8 pr-8 text-[11px] outline-none transition-colors ${
+                                theme === 'dark'
+                                    ? 'border-white/10 bg-black/25 text-slate-100 placeholder:text-slate-600 focus:border-[#00A896]/40'
+                                    : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-teal-500/50'
+                            }`}
+                        />
+                        {busqueda && (
+                            <button
+                                onClick={() => setBusqueda('')}
+                                aria-label="Limpiar búsqueda"
+                                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-slate-200"
+                            >
+                                <X size={12} />
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {q && gruposVisibles.length === 0 && (
+                    <p className={`px-3 py-6 text-center text-[10px] ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>
+                        Sin módulos para “{busqueda}”.
+                    </p>
+                )}
+
+                {gruposVisibles.map((group, gIdx) => (
                     <div key={group.label} className={`${gIdx > 0 ? 'mt-4' : ''}`}>
                         {/* Group label — hidden in collapsed mode */}
                         {!isCollapsed && (
@@ -368,7 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         className={`
                             group flex items-center rounded-2xl border transition-all duration-300 shadow-md active:scale-95
                             ${isCollapsed ? 'w-10 h-10 justify-center p-0' : 'px-3.5 py-2.5 gap-3'}
-                            bg-gradient-to-r from-[#C9A96E]/20 via-[#f59e0b]/15 to-[#C9A96E]/20 border-[#C9A96E]/40 text-[#C9A96E] hover:bg-[#C9A96E] hover:text-slate-950 hover:border-[#C9A96E]
+                            bg-[#C9A96E]/10 border-[#C9A96E]/35 text-[#C9A96E] hover:bg-[#C9A96E]/20 hover:text-[#e6d3ab] hover:border-[#C9A96E]/50
                         `}
                     >
                         <ShoppingBag size={15} className="transition-transform group-hover:scale-110 flex-shrink-0" />

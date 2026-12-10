@@ -25,7 +25,7 @@ interface MobileNavBarProps {
  * marca el destino activo con aria-current.
  */
 export const MobileNavBar: React.FC<MobileNavBarProps> = ({ navItems, activeScreen, onNavigate, onOpenMenu }) => {
-    const desiredScreens = ['home', 'declaraciones', 'clients', 'firmas', 'sri_facturacion'];
+    const desiredScreens = ['hoy', 'bucle', 'cobranza', 'whatsapp', 'declaraciones'];
     const mobileItems = desiredScreens
         .map((screenName) => navItems.find((i) => i.screen === screenName))
         .filter(Boolean) as NavItem[];
@@ -33,6 +33,13 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({ navItems, activeScre
     const etiqueta = (label: string) => {
         if (/facturaci/i.test(label)) return 'Factura';
         if (/^Centro de Control$/i.test(label)) return 'Inicio';
+        if (/bucle/i.test(label)) return 'Bucle';
+        if (/cobranza/i.test(label)) return 'Cobros';
+        if (/whatsapp/i.test(label)) return 'WhatsApp';
+        if (/notificaci/i.test(label)) return 'Avisos';
+        if (/declaraci/i.test(label)) return 'Declar.';
+        if (/directorio/i.test(label)) return 'Clientes';
+        if (/^Hoy$/i.test(label)) return 'Hoy';
         return label.length > 10 ? label.slice(0, 10) : label;
     };
 

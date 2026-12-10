@@ -817,7 +817,7 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'migracion_zifact', icon: ArrowRightLeft, label: 'Conversor Excel', onClick: () => navigate('migracion_zifact') },
     { screen: 'landing', icon: Globe, label: 'Sitio Público' },
   ] as any[]);
-  const MENU_ESENCIAL = ['hoy', 'crecer', 'declaraciones', 'clients', 'cobranza', 'firmas', 'tasks', 'telegram_bot', 'whatsapp', 'notificaciones'];
+  const MENU_ESENCIAL = ['hoy', 'bucle', 'declaraciones', 'clients', 'cobranza', 'whatsapp', 'notificaciones', 'tasks', 'firmas'];
   const navItems = ([
     ...(menuCompleto ? todosLosItems : todosLosItems.filter(i => MENU_ESENCIAL.includes(i.screen))),
     { screen: 'mas_herramientas', icon: MoreHorizontal, label: menuCompleto ? 'Menú simple' : `Más herramientas (${todosLosItems.length - MENU_ESENCIAL.length})` },
