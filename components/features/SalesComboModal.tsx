@@ -2,15 +2,14 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     X, CheckCircle2, ShieldCheck, Zap, Key, FileText,
     ShoppingBag, Calendar, Lock, Camera, Upload, Search, UserPlus,
-    Printer, Download, UserCheck, RefreshCw, Check, Info, ArrowRight, User, 
-    FileCheck, Loader, Sparkles, DollarSign, Wallet, Send, Share2, Copy,
+    UserCheck, RefreshCw, Check, Info, ArrowRight, User,
+    Loader, Sparkles, DollarSign, Wallet, Send, Share2, Copy,
     TrendingUp, ExternalLink, HelpCircle, CheckSquare, Layers, Award
 } from 'lucide-react';
 import { extractDataFromSriPdf } from '../../services/pdfExtraction';
 import { Client, FacturadorConfig, StoredFile, TaxRegime, BillingPlan } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
 import { useToast } from '../../context/ToastContext';
-import { downloadEcuafactDocx, printEcuafactAuthorization, getFormattedCurrentDateSpanish } from '../../services/ecuafactDocxService';
 import { SupabaseService } from '../../services/supabaseClientService';
 import { db } from '../../services/db';
 import { v4 as uuidv4 } from 'uuid';
@@ -111,12 +110,8 @@ export const SalesComboModal: React.FC<SalesComboModalProps> = ({
     const [idCardBack, setIdCardBack] = useState<StoredFile | null>(null);
     const [idCardSelfie, setIdCardSelfie] = useState<StoredFile | null>(null);
     const [rucPdf, setRucPdf] = useState<StoredFile | null>(null);
-    const [ecuafactSignedRequest, setEcuafactSignedRequest] = useState<StoredFile | null>(null);
-    const [signatureFile, setSignatureFile] = useState<StoredFile | null>(null);
+    const [ecuafactSignedRequest, setEcuafactSignedRequest] = useState<StoredFile | null>(null);    const [signatureFile, setSignatureFile] = useState<StoredFile | null>(null);
     const [uploadingSlot, setUploadingSlot] = useState<string | null>(null);
-
-    // Generating State
-    const [isGeneratingDocx, setIsGeneratingDocx] = useState(false);
 
     // Initialize with target client
     useEffect(() => {
@@ -511,36 +506,6 @@ Cualquier duda o configuración adicional, estamos a su total disposición. ¡Mu
         } else {
             toast.success(`🎉 Plan y recursos guardados en la Bóveda de ${clientToProcess.name}`);
         }
-    };
-
-    const handleDownloadEcuaFactDocx = async () => {
-        const clientName = targetClient?.name || particularName;
-        const clientRuc = targetClient?.ruc || particularRuc;
-
-        if (!clientName || !clientRuc) {
-            toast.error("Seleccione o ingrese un cliente para generar la autorización.");
-            return;
-        }
-        try {
-            setIsGeneratingDocx(true);
-            await downloadEcuafactDocx(clientName, clientRuc);
-            toast.success("Documento .docx descargado correctamente.");
-        } catch (err: any) {
-            toast.error("Error generando archivo: " + err.message);
-        } finally {
-            setIsGeneratingDocx(false);
-        }
-    };
-
-    const handlePrintEcuaFactAuth = () => {
-        const clientName = targetClient?.name || particularName;
-        const clientRuc = targetClient?.ruc || particularRuc;
-
-        if (!clientName || !clientRuc) {
-            toast.error("Seleccione o ingrese un cliente para imprimir la autorización.");
-            return;
-        }
-        printEcuafactAuthorization(clientName, clientRuc);
     };
 
     if (!isOpen) return null;
@@ -1260,48 +1225,6 @@ Cualquier duda o configuración adicional, estamos a su total disposición. ¡Mu
                             </div>
                         </div>
                     </div>
-
-                    {/* ── SECCIÓN 5: PODER / AUTORIZACIÓN ESPECIAL ECUAFACT (DOCX/PRINT) ── */}
-                    {activeCategory === 'ecuafact' && (
-                        <div className="p-5 bg-slate-900/80 border border-[#10b981]/30 rounded-3xl space-y-3 animate-in fade-in duration-300">
-                            <div className="flex items-center justify-between">
-                                <h4 className="text-xs font-black uppercase tracking-wider text-[#10b981] flex items-center gap-2 font-mono">
-                                    <FileCheck size={16} /> 5. Documento de Autorización Especial EcuaFact (Uanataca)
-                                </h4>
-                                {(targetClient || particularName) && (
-                                    <span className="text-[9px] font-black text-[#10b981] uppercase px-2.5 py-0.5 bg-[#10b981]/20 rounded-full font-mono">
-                                        Personalizado en vivo
-                                    </span>
-                                )}
-                            </div>
-
-                            <p className="text-[11px] text-slate-300">
-                                Descarga o imprime la carta de poder especial rellenada con los datos de <strong>{targetClient?.name || particularName || 'el cliente'}</strong> para el trámite de firma electrónica.
-                            </p>
-
-                            <div className="flex flex-wrap gap-2 pt-1">
-                                <button
-                                    type="button"
-                                    disabled={isGeneratingDocx || (!targetClient && !particularName)}
-                                    onClick={handleDownloadEcuaFactDocx}
-                                    className="px-4 py-2.5 bg-[#10b981] hover:bg-[#10b981]/90 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                    <Download size={14} />
-                                    <span>{isGeneratingDocx ? 'Generando .DOCX...' : 'Descargar .DOCX Personalizado'}</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    disabled={!targetClient && !particularName}
-                                    onClick={handlePrintEcuaFactAuth}
-                                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                    <Printer size={14} />
-                                    <span>Imprimir Carta Directa</span>
-                                </button>
-                            </div>
-                        </div>
-                    )}
 
                     {/* ── SECCIÓN 6: EXPEDIENTE DIGITAL & BÓVEDA DE IDENTIDAD (CLOUD STORAGE) ── */}
                     <div className="p-5 bg-slate-900/60 rounded-3xl border border-white/10 space-y-3">

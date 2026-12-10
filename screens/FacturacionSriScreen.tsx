@@ -4,7 +4,7 @@ import {
   FileText, Plus, Trash2, Settings, CheckCircle2, XCircle, Info, Search, 
   Download, RefreshCw, Check, AlertTriangle, Globe, Activity, Wifi, WifiOff, 
   Copy, ExternalLink, Eye, EyeOff, ChevronRight, Play, Zap, Database, CreditCard, User, AlertCircle,
-  Lock, Key, Edit3, Save, Home, ChevronDown, ChevronUp, Sliders, Building2, Mail, ShoppingBag,
+  Lock, Key, Edit3, Save, Home, ChevronDown, ChevronUp, Sliders, Building2, Mail,
   DollarSign, Receipt
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
@@ -15,9 +15,8 @@ import { formatPeriodForDisplay, isFuturePeriod, getClientIvaFrequency } from '.
 import { db } from '../services/db';
 import { SupabaseService } from '../services/supabaseClientService';
 import { DEFAULT_FACTURACION_API_TOKEN, FACTURACION_API_TOKEN, getFacturacionApiToken, setFacturacionApiToken, isValidApiToken, RUC_PROVEEDOR_FACTURACION, ETIQUETA_RUC_PROVEEDOR, inyectarRucProveedorEnXml } from '../services/facturacionApi';
-import { SalesComboModal } from '../components/features/SalesComboModal';
-import { VentaOcasionalForm } from '../components/features/VentaOcasionalForm';
 import { useToast } from '../context/ToastContext';
+import { VentaOcasionalForm } from '../components/features/VentaOcasionalForm';
 import { SriPosTerminalModal } from '../components/features/SriPosTerminalModal';
 import { CountUp } from '../components/lujo/LujoWidgets';
 import { SriAccountingBatchModal } from '../components/features/SriAccountingBatchModal';
@@ -470,7 +469,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   
   // Buyer / Subject Details
   const [buyerName, setBuyerName] = useState('');
-  const [isSalesModalOpen, setIsSalesModalOpen] = useState(false);
   const [buyerRuc, setBuyerRuc] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -2459,14 +2457,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setIsSalesModalOpen(true)}
-              className="max-sm:hidden flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all shadow-lg shadow-amber-500/20 active:scale-95 border border-white/10 cursor-pointer"
-            >
-              <ShoppingBag size={14} />
-              <span>Venta de Planes</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab('factura')}
               className="flex items-center gap-1.5 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all border border-blue-500/20 active:scale-95 cursor-pointer shadow-md shadow-blue-500/20"
             >
@@ -2488,7 +2478,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
                   <button type="button" onClick={() => { setIsDevolucionModalOpen(true); setAccionesFactura(false); }} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-rose-300 hover:bg-rose-500/10">💸 Devolución IVA</button>
                   <button type="button" onClick={() => { setIsBatchModalOpen(true); setAccionesFactura(false); }} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-indigo-300 hover:bg-indigo-500/10">⚡ Facturación masiva</button>
                   <button type="button" onClick={() => { setIsPosModalOpen(true); setAccionesFactura(false); }} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/10">🏪 Caja POS</button>
-                  <button type="button" onClick={() => { setIsSalesModalOpen(true); setAccionesFactura(false); }} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-500/10">🛍 Venta de planes</button>
                 </div>
               )}
             </div>
@@ -3124,7 +3113,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
                 SC Estrategias Fiscales <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-mono font-black tracking-wider shadow-sm border border-blue-400/30">PRO</span>
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                Facturación Electrónica & Suite SRI Ecuador · Cumplimiento Res. NAC-027
+                Facturación interna de SC Tributario · Emisión de nuestros propios comprobantes (Res. NAC-027)
               </p>
             </div>
           </div>
@@ -5421,39 +5410,6 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
         document.body
       )}
 
-
-      {/* Modal de Registro de Ventas de Combos / Firmas */}
-      <SalesComboModal
-        isOpen={isSalesModalOpen}
-        onClose={() => setIsSalesModalOpen(false)}
-        onEmitSriInvoice={(client, description, amount) => {
-          setIsSalesModalOpen(false);
-          setActiveTab('factura');
-          setSelectedClient(client.id);
-          setBuyerName(client.name);
-          setBuyerRuc(client.ruc);
-          setBuyerEmail(client.email || '');
-          setBuyerPhone(client.phones?.[0] || '');
-          setBuyerAddress(client.address || '');
-          setBuyerIdType(client.ruc.length === 13 ? '04' : '05');
-          const initialIva = emisorRegimen === '3' ? 0.00 : 0.15;
-          const sub = amount;
-          const tax = Number((sub * initialIva).toFixed(2));
-          setInvoiceItems([
-            {
-              id: Date.now().toString(),
-              codigoPrincipal: '001',
-              descripcion: description,
-              cantidad: 1,
-              precioUnitario: amount,
-              ivaRate: initialIva,
-              subtotal: sub,
-              iva: tax,
-              total: Number((sub + tax).toFixed(2))
-            }
-          ]);
-        }}
-      />
 
       {/* MODAL FUSIÓN TPV POS (BOTICA, GIMNASIO, RESTAURANTE, MINIMARKET) */}
       <SriPosTerminalModal

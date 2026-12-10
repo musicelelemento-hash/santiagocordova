@@ -1,9 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { Modal } from '../ui/Modal';
-import { Upload, FileText, Check, Loader, User, CreditCard, Download, Camera } from 'lucide-react';
+import { Upload, FileText, Check, Loader, User, CreditCard, Camera } from 'lucide-react';
 import { extractDataFromSriPdf, fileToBase64 } from '../../services/pdfExtraction';
 import { UnifiedStorageService } from '../../services/unifiedStorageService';
-import { generateAutorizacionEcuafact } from '../../services/docxModifier';
 import { v4 as uuidv4 } from 'uuid';
 import { Client, TaxRegime, StoredFile } from '../../types';
 import { useToast } from '../../context/ToastContext';
@@ -98,17 +97,6 @@ export const QuickPlanRegistrationModal: React.FC<QuickPlanRegistrationModalProp
         }
 
         try {
-            const cedula = extractedData.ruc.substring(0, 10);
-            
-            // Format current date: Mes DD del YYYY
-            const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-            const today = new Date();
-            const fechaStr = `${months[today.getMonth()]} ${today.getDate()} del ${today.getFullYear()}`;
-
-            // Generate DOCX
-            toast.info("Generando Autorización de Ecuafact...");
-            await generateAutorizacionEcuafact(extractedData.nombre, cedula, fechaStr);
-
             // Create client object
             const newClient: Client = {
                 id: uuidv4(),
@@ -247,8 +235,7 @@ export const QuickPlanRegistrationModal: React.FC<QuickPlanRegistrationModalProp
                         disabled={!extractedData}
                         className="px-5 py-2.5 bg-primary hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-primary/30 transition-all"
                     >
-                        <Download size={16} />
-                        Registrar y Generar DOCX
+                        Registrar plan
                     </button>
                 </div>
             </div>

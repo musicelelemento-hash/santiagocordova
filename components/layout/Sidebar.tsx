@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import InstallAppButton from './InstallAppButton';
-import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, ShoppingBag, Search, X } from 'lucide-react';
+import { LogOut, RefreshCw, Check, Cloud, WifiOff, AlertCircle, Zap, ArrowRightLeft, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { Screen, Theme } from '../../types';
 import { SystemPulse } from './SystemPulse';
 
@@ -32,16 +32,16 @@ interface SidebarProps {
     theme?: Theme;
     isCollapsed?: boolean;
     onToggleCollapse?: () => void;
-    onOpenSalesModal?: () => void;
 }
 
 // Groupings for nav items following Stitch Nueva Luz 3.0 Architecture
 // 22-nov-2026: «Lo esencial» arriba. Con el menú simple (por defecto) sólo se ve
 // ese grupo; «Más herramientas» muestra el resto (App.tsx → MENU_ESENCIAL).
 export const NAV_GROUPS: { label: string; screens: string[] }[] = [
-    { label: 'Lo esencial', screens: ['hoy', 'crecer', 'declaraciones', 'clients', 'cobranza', 'firmas', 'tasks', 'telegram_bot', 'whatsapp', 'notificaciones', 'mas_herramientas'] },
-    { label: 'Operaciones Tributarias', screens: ['home', 'bucle', 'facturadores'] },
-    { label: 'Facturación & Cobranza', screens: ['sri_facturacion', 'cotizaciones', 'caja_chica'] },
+    { label: 'Lo esencial', screens: ['hoy', 'bucle', 'declaraciones', 'clients', 'cobranza', 'whatsapp', 'notificaciones', 'tasks', 'firmas', 'mas_herramientas'] },
+    { label: 'Facturación SC (interna)', screens: ['sri_facturacion', 'caja_chica'] },
+    { label: 'Ventas & Servicios', screens: ['facturadores', 'cotizaciones'] },
+    { label: 'Operaciones Tributarias', screens: ['home'] },
     { label: 'Clientes nuevos', screens: ['crm_pipeline', 'web_orders'] },
     { label: 'Sistema & Auditoría', screens: ['reports', 'migracion_zifact', 'audit_log', 'settings', 'services'] },
 ];
@@ -60,8 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     sessionCode,
     theme = 'dark',
     isCollapsed = false,
-    onToggleCollapse,
-    onOpenSalesModal
+    onToggleCollapse
 }) => {
 
     // Indicador deslizante del ítem activo: se mide el botón activo y se mueve con translate.
@@ -404,27 +403,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             </span>
                         </button>
                     )}
-
-                    <button
-                        onClick={() => {
-                            if (onOpenSalesModal) {
-                                onOpenSalesModal();
-                            } else {
-                                window.dispatchEvent(new CustomEvent('open-sales-modal'));
-                            }
-                        }}
-                        title={isCollapsed ? "💳 Vender Plan / Firma" : undefined}
-                        className={`
-                            group flex items-center rounded-2xl border transition-all duration-300 shadow-md active:scale-95
-                            ${isCollapsed ? 'w-10 h-10 justify-center p-0' : 'px-3.5 py-2.5 gap-3'}
-                            bg-[#C9A96E]/10 border-[#C9A96E]/35 text-[#C9A96E] hover:bg-[#C9A96E]/20 hover:text-[#e6d3ab] hover:border-[#C9A96E]/50
-                        `}
-                    >
-                        <ShoppingBag size={15} className="transition-transform group-hover:scale-110 flex-shrink-0" />
-                        <span className={`text-[11px] font-bold uppercase tracking-wider font-mono transition-all duration-300 ${isCollapsed ? 'opacity-0 w-0 h-0 overflow-hidden' : ''}`}>
-                            💳 Vender Plan / Firma
-                        </span>
-                    </button>
                 </div>
             </nav>
 

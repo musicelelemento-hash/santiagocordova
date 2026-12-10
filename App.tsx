@@ -59,7 +59,6 @@ const WhatsAppScreen = React.lazy(() => import('./screens/WhatsAppScreen').then(
 const NotificacionesScreen = React.lazy(() => import('./screens/NotificacionesScreen').then(m => ({ default: m.NotificacionesScreen })));
 const AdaptadorConvert = React.lazy(() => import('./components/features/AdaptadorConvert').then(m => ({ default: m.AdaptadorConvert })));
 const GlobalUploadModal = React.lazy(() => import('./components/features/GlobalUploadModal').then(m => ({ default: m.GlobalUploadModal })));
-const SalesComboModal = React.lazy(() => import('./components/features/SalesComboModal').then(m => ({ default: m.SalesComboModal })));
 const SuggestionBox = React.lazy(() => import('./components/features/SuggestionBox'));
 const CommandPalette = React.lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })));
 const GlobalNewClientModal = React.lazy(() => import('./components/features/GlobalNewClientModal').then(m => ({ default: m.GlobalNewClientModal })));
@@ -464,13 +463,6 @@ const [appState, setAppState] = useState<AppState>(() => {
 
   // Sincronización a la nube (Refactorizada para permitir manual)
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [isSalesModalOpen, setIsSalesModalOpen] = useState(false);
-
-  useEffect(() => {
-    const handleOpenSales = () => setIsSalesModalOpen(true);
-    window.addEventListener('open-sales-modal', handleOpenSales);
-    return () => window.removeEventListener('open-sales-modal', handleOpenSales);
-  }, []);
 
   // Escuchar actualizaciones automáticas enviadas desde la Extensión de Chrome (SRI & Ecuafact)
   useEffect(() => {
@@ -794,8 +786,8 @@ const [appState, setAppState] = useState<AppState>(() => {
   const todosLosItems = ([
     { screen: 'hoy', icon: Sun, label: 'Hoy' },
     { screen: 'crecer', icon: Rocket, label: 'Crecer' },
-    { screen: 'home', icon: Home, label: 'Panel completo' },
-    { screen: 'telegram_bot', icon: Bot, label: 'Baku' },
+    { screen: 'home', icon: Home, label: 'Panel avanzado' },
+    { screen: 'telegram_bot', icon: Bot, label: 'Baku (respaldo)' },
     { screen: 'whatsapp', icon: MessageCircle, label: 'WhatsApp' },
     { screen: 'notificaciones', icon: Bell, label: 'Notificaciones' },
     { screen: 'declaraciones', icon: LayoutGrid, label: 'Declaraciones SRI', count: pendingDeclarationsCount },
@@ -803,12 +795,12 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'clients', icon: Users, label: 'Directorio Clientes' },
     { screen: 'firmas', icon: KeyRound, label: 'Firmas Electrónicas' },
     { screen: 'crm_pipeline', icon: Kanban, label: 'CRM Embudo' },
-    { screen: 'facturadores', icon: ShoppingBag, label: 'Facturadores & Llenado' },
-    { screen: 'cotizaciones', icon: FileSpreadsheet, label: 'Cotizaciones' },
+    { screen: 'facturadores', icon: ShoppingBag, label: 'Ventas: Facturadores & Llenado' },
+    { screen: 'cotizaciones', icon: FileSpreadsheet, label: 'Cotizaciones de venta' },
     { screen: 'caja_chica', icon: Wallet, label: 'Caja Chica TPV' },
     { screen: 'cobranza', icon: BarChart, label: 'Cobranza' },
     { screen: 'reports', icon: TrendingUp, label: 'Reportes IA' },
-    { screen: 'sri_facturacion', icon: FileText, label: 'Facturador' },
+    { screen: 'sri_facturacion', icon: FileText, label: 'Facturación SC (interno)' },
     { screen: 'tasks', icon: CheckCircle, label: 'Tareas' },
         { screen: 'web_orders', icon: ShoppingCart, label: 'Tienda' },
     { screen: 'services', icon: Globe, label: 'Servicios' },
@@ -933,7 +925,6 @@ const [appState, setAppState] = useState<AppState>(() => {
           activeScreen={activeScreen}
           navItems={navItems}
           onQuickManagement={() => setIsUploadModalOpen(true)}
-          onOpenSalesModal={() => setIsSalesModalOpen(true)}
           onLogout={() => setShowLogoutConfirm(true)}
           cloudStatus={syncStatusForUi}
           cloudErrorMessage={cloudErrorMessage}
@@ -1370,17 +1361,6 @@ const [appState, setAppState] = useState<AppState>(() => {
           <GlobalUploadModal
             isOpen={isUploadModalOpen}
             onClose={() => setIsUploadModalOpen(false)}
-          />
-          <SalesComboModal
-            isOpen={isSalesModalOpen}
-            onClose={() => setIsSalesModalOpen(false)}
-            onEmitSriInvoice={(client, description, amount) => {
-              setIsSalesModalOpen(false);
-              setSriInvoiceClientId(client.id);
-              setSriInvoiceDescription(description);
-              setSriInvoiceAmount(amount);
-              navigate('sri_facturacion');
-            }}
           />
           <CommandPalette 
             isOpen={isCommandPaletteOpen}

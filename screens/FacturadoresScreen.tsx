@@ -937,7 +937,7 @@ RUC: ${client.ruc}
                                     <div className="relative w-2 h-2 rounded-full bg-tertiary">
                                         <div className="absolute inset-0 rounded-full bg-tertiary animate-ping opacity-60" />
                                     </div>
-                                    <span className="text-[10px] font-bold text-tertiary uppercase tracking-[0.25em]">SISTEMA DE FACTURACIÓN & LLENADO</span>
+                                    <span className="text-[10px] font-bold text-tertiary uppercase tracking-[0.25em]">VENTAS · FACTURADORES, FIRMAS Y LLENADO</span>
                                 </div>
                                 <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest hidden sm:inline">• Ecuafact · Zifact · Talonario Amigo · SRI</span>
                             </div>
