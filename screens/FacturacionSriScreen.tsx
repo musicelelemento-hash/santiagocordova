@@ -883,8 +883,9 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   const checkBackendConnection = async (urlToCheck = apiUrl, tokenToCheck = (apiToken || getFacturacionApiToken()).trim()) => {
     setConnectionStatus('checking');
     try {
+      // Render free tier puede tardar ~20-30 s en despertar: damos margen suficiente.
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), 50000);
 
       const response = await fetch(`${urlToCheck}${apiPrefix}/ping`, { 
         method: 'GET', 
@@ -905,11 +906,15 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
       if (urlToCheck.includes('onrender.com')) {
         try {
           await new Promise(r => setTimeout(r, 3500));
+          const retryController = new AbortController();
+          const retryTimeout = setTimeout(() => retryController.abort(), 50000);
           const retryRes = await fetch(`${urlToCheck}${apiPrefix}/ping`, {
             method: 'GET',
             mode: 'cors',
-            headers: { 'Authorization': tokenToCheck }
+            headers: { 'Authorization': tokenToCheck },
+            signal: retryController.signal,
           });
+          clearTimeout(retryTimeout);
           if (retryRes.ok) {
             setConnectionStatus('connected');
             return;
