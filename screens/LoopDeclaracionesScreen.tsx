@@ -246,6 +246,7 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
   const [modo, setModo] = useState<ModoVista>(() =>
     (localStorage.getItem('sc_loop_modo') as ModoVista) || 'cockpit');
   const [periodo, setPeriodo] = useState<string>(() => periodoIvaMensual());
+  const [mostrarSemestral, setMostrarSemestral] = useState(false);
   const [filtro, setFiltro] = useState<FiltroBucket>('todos');
   const [busqueda, setBusqueda] = useState('');
   const [seleccionRuc, setSeleccionRuc] = useState<string | null>(null);
@@ -281,6 +282,32 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
   );
 
   const sugerencia = useMemo(() => sugerenciaDelMes(resumen), [resumen]);
+
+  /** Clientes semestrales: planificación para enero (la orden semestral de la extensión va aparte). */
+  const semestrales = useMemo(() => {
+    const lista = (clients || []).filter((c) => {
+      const f = String(c.taxProfile?.ivaFrequency || '');
+      if (f === 'Semestral') return true;
+      if (f === 'Mensual' || f === 'Ninguno') return false;
+      return /EMPRENDEDOR/i.test(String(c.regime || ''));
+    });
+    return lista
+      .map((c) => {
+        const decls = [...(c.declarations || [])].sort((a, b) =>
+          String(b.period || '').localeCompare(String(a.period || '')),
+        );
+        const ultima = decls[0] as
+          | (typeof decls)[number] & { proof_file?: { url?: string; content?: string } }
+          | undefined;
+        return {
+          cliente: c,
+          periodoUltimo: ultima?.period ? String(ultima.period) : '',
+          estado: String((ultima as unknown as { status?: string })?.status || 'sin declarar'),
+          conPdf: Boolean(ultima?.proof_file?.url || ultima?.proof_file?.content),
+        };
+      })
+      .sort((a, b) => String(a.cliente.name || '').localeCompare(String(b.cliente.name || ''), 'es'));
+  }, [clients]);
   const promedio = useMemo(() => promedioPorClienteMs(historial), [historial]);
   const estimadoRestante = useMemo(
     () => estimarMsRestantes(resumen.listos.length, historial),
@@ -981,6 +1008,79 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
         </div>
       )}
       {encabezado}
+
+      <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.06] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11px] font-bold text-violet-200">
+            <CalendarClock size={13} />
+            Semestrales: {semestrales.length} en cartera
+            <span className="text-[10px] font-normal text-slate-400">
+              · preparación para enero (el bucle semestral se ejecuta cuando la extensión tenga la
+              orden semestral)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMostrarSemestral((v) => !v)}
+            className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/25"
+          >
+            {mostrarSemestral ? 'Ocultar' : 'Ver estado'}
+          </button>
+        </div>
+
+        {mostrarSemestral && (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
+              <span>
+                Con PDF del último período:{' '}
+                <strong className="text-emerald-300">
+                  {semestrales.filter((s) => s.conPdf).length}
+                </strong>{' '}
+                / {semestrales.length}
+              </span>
+              <span>
+                Declarados:{' '}
+                <strong className="text-sky-300">
+                  {semestrales.filter((s) => Boolean(s.periodoUltimo)).length}
+                </strong>
+              </span>
+            </div>
+            <div className="max-h-56 overflow-auto rounded-lg border border-white/10">
+              {semestrales.length === 0 ? (
+                <p className="px-3 py-2 text-[11px] text-slate-400">
+                  No hay clientes semestrales en la cartera.
+                </p>
+              ) : (
+                semestrales.map((s) => (
+                  <div
+                    key={s.cliente.ruc}
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 px-3 py-1.5 text-[11px]"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-slate-200">
+                      {s.cliente.name}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {s.periodoUltimo || 'sin declarar'}
+                    </span>
+                    <span className="rounded bg-white/5 px-1.5 py-0.5 text-[9px] uppercase text-slate-300">
+                      {s.estado}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                        s.conPdf
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {s.conPdf ? 'PDF' : 'falta PDF'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center justify-between gap-3 flex-wrap">
         {selectorPeriodo}

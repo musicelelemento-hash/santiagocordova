@@ -1041,6 +1041,44 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
       .join(' · ');
   };
 
+  /** Resumen del mes para la pestaña Pagos (avisos + cobros). */
+  const periodoActual = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }, []);
+
+  const resumenPagosMes = useMemo(() => {
+    const pendientes = avisosPago.filter((n) => n.estado === 'pendiente');
+    const estimado = pendientes.reduce(
+      (s, n) => s + (Number((n.metadata as Record<string, unknown> | undefined)?.monto) || 0),
+      0,
+    );
+    let cobradas = 0;
+    let esperadas = 0;
+    clients.forEach((c) => {
+      (c.declarations || []).forEach((d) => {
+        if (!String(d.period || '').startsWith(periodoActual)) return;
+        esperadas++;
+        if (d.is_paid === true || /pagad/i.test(String(d.status || ''))) cobradas++;
+      });
+    });
+    return { pendientes: pendientes.length, estimado, cobradas, esperadas, grupos: gruposPago.length };
+  }, [avisosPago, clients, periodoActual, gruposPago]);
+
+  const grupoPagadoMes = (g: GrupoPago) => {
+    const miembros = g.miembros
+      .map((ruc) => clients.find((c) => String(c.ruc) === String(ruc)))
+      .filter(Boolean) as Client[];
+    const pagados = miembros.filter((c) =>
+      (c.declarations || []).some(
+        (d) =>
+          String(d.period || '').startsWith(periodoActual) &&
+          (d.is_paid === true || /pagad/i.test(String(d.status || ''))),
+      ),
+    ).length;
+    return { pagados, total: miembros.length };
+  };
+
   const guardarGruposPago = async (nuevos: GrupoPago[]) => {
     setGruposPago(nuevos);
     try {
@@ -2046,6 +2084,39 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
       ) : (
         <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              {
+                label: 'Avisos pendientes',
+                valor: String(resumenPagosMes.pendientes),
+                color: 'text-amber-300',
+              },
+              {
+                label: '$ estimado',
+                valor: `$${resumenPagosMes.estimado.toFixed(2)}`,
+                color: 'text-emerald-300',
+              },
+              {
+                label: `Cobradas ${periodoActual}`,
+                valor: `${resumenPagosMes.cobradas}/${resumenPagosMes.esperadas}`,
+                color: 'text-sky-300',
+              },
+              {
+                label: 'Grupos acoplados',
+                valor: String(resumenPagosMes.grupos),
+                color: 'text-violet-300',
+              },
+            ].map((s) => (
+              <div
+                key={s.label}
+                className="rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2"
+              >
+                <div className="text-[10px] uppercase tracking-wide text-slate-400">{s.label}</div>
+                <div className={`mt-0.5 font-mono text-lg font-bold ${s.color}`}>{s.valor}</div>
+              </div>
+            ))}
+          </div>
+
           <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.06] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -2084,6 +2155,21 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
                           placeholder="Nombre del grupo"
                         />
                         <span className="text-slate-400">{g.miembros.length} integrantes</span>
+                        {(() => {
+                          const p = grupoPagadoMes(g);
+                          return (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                p.pagados === p.total
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-300'
+                              }`}
+                              title={`Cuentas cobradas del período ${periodoActual}`}
+                            >
+                              {periodoActual}: {p.pagados}/{p.total}
+                            </span>
+                          );
+                        })()}
                         <span className="font-mono text-[10px] text-slate-500">
                           {g.telefono ? `0${g.telefono.replace(/\D/g, '').slice(-9)}` : 'sin teléfono'}
                         </span>
