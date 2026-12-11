@@ -348,9 +348,34 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
   }, [clients, semestreActual]);
 
   const semestrePendientes = useMemo(
-    () => semestrales.filter((s) => !s.declarado),
+    () => semestrales.filter((s) => !s.declarado && Boolean(s.cliente.sriPassword)),
     [semestrales],
   );
+
+  /** La extensión avisa que ya soporta semestral con `sc_extension_capabilities`. */
+  const [soportaSemestral, setSoportaSemestral] = useState(false);
+  useEffect(() => {
+    const leer = () => {
+      try {
+        const cap = JSON.parse(localStorage.getItem('sc_extension_capabilities') || '{}');
+        setSoportaSemestral(
+          localStorage.getItem('sc_extension_semestral') === '1' || cap?.semestral === true,
+        );
+      } catch {
+        setSoportaSemestral(localStorage.getItem('sc_extension_semestral') === '1');
+      }
+    };
+    leer();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'sc_extension_capabilities' || e.key === 'sc_extension_semestral') leer();
+    };
+    window.addEventListener('storage', onStorage);
+    const timer = setInterval(leer, 5000);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      clearInterval(timer);
+    };
+  }, []);
 
   const ventanaSemestralAbierta = useMemo(() => {
     const hoy = new Date();
@@ -1108,11 +1133,34 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled
-                title="En preparación: falta el modo semestral en la extensión Nueva Luz (período S1/S2 y formulario 104 semestral)."
-                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-bold text-slate-400 disabled:opacity-60"
+                disabled={!soportaSemestral || !ventanaSemestralAbierta || semestrePendientes.length === 0}
+                onClick={() => {
+                  if (!soportaSemestral || !ventanaSemestralAbierta) return;
+                  sendBatchDeclarationToExtension(
+                    semestrePendientes.map((s) => s.cliente),
+                    'semestral',
+                    'declare',
+                    semestreActual,
+                  );
+                  toast.info(
+                    `Lote semestral enviado: ${semestrePendientes.length} cliente(s) · ${semestreActual}.`,
+                  );
+                }}
+                title={
+                  !soportaSemestral
+                    ? 'Falta la extensión Nueva Luz actualizada con modo semestral: cuando la actualicemos, avisará con sc_extension_capabilities y este botón se habilita.'
+                    : !ventanaSemestralAbierta
+                    ? `Ventana cerrada: el ${nombreSemestre(semestreActual)} se presenta en ${presentacionSemestre(semestreActual)}.`
+                    : `Enviar lote semestral (${semestrePendientes.length} pendientes sin comprobante).`
+                }
+                className={`rounded-lg px-2.5 py-1 text-[10px] font-bold ${
+                  soportaSemestral && ventanaSemestralAbierta && semestrePendientes.length > 0
+                    ? 'bg-violet-500 text-white hover:bg-violet-400'
+                    : 'cursor-not-allowed border border-white/10 bg-white/5 text-slate-400'
+                }`}
               >
-                Correr semestrales ({semestrePendientes.length}) — en preparación
+                Correr semestrales ({semestrePendientes.length})
+                {!soportaSemestral ? ' — extensión pendiente' : ''}
               </button>
               <span className="text-[10px] text-slate-500">
                 {ventanaSemestralAbierta
