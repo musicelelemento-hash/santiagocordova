@@ -59,7 +59,38 @@
   en una rama aparte o coordinados para no pisar ese trabajo.
 - **Seguridad**: no se toca el token/P12; el flujo usa los mismos endpoints.
 
+## Recorrido Burp para semestral — qué capturar
+
+Santiago hará el recorrido semestral con Burp. Para no rehacer lo que ya funciona
+(documentos electrónicos recibidos), alcanza con capturar **dónde cambia la
+búsqueda** y el formulario:
+
+1. **Consulta de comprobantes recibidos** (`comprobantesRecibidos.jsf`):
+   - el POST/AJAX que dispara el botón **Consultar** al elegir Año/Mes/Día;
+   - si existe un parámetro de **rango o semestre** (o si solo hay Año/Mes/Día
+     con Día = “Todos”, como hoy);
+   - la respuesta con la tabla de comprobantes.
+2. **Formulario 104**: cómo se elige el **período semestral** (opción del combo,
+   parámetro, pantalla previa) antes de llenar casilleros.
+3. **Envío de la declaración**: request/response del submit.
+4. **PDF oficial**: URL o generación del comprobante, para nombrarlo `S1/S2`.
+
+Con eso, el cambio en la extensión queda acotado:
+
+- `03_ingreso_y_sesion.js` → `autoLlenarBusqueda`: aceptar `semester` y cubrir el
+  rango del semestre (si el portal no tiene filtro semestral, recorrer los 6
+  meses reutilizando la misma búsqueda; no se toca la extracción ni el llenado).
+- `05_llenado_formulario.js` → período semestral en el 104.
+- Handler del lote → `modoSemestral` + capacidad `sc_extension_capabilities.semestral`.
+
+### Ya listo del lado web
+
+- `services/extensionBridge.ts`: parsea `YYYY-S1/S2` y manda `semester`.
+- Bucle: conteo de pendientes, ventana (julio/enero) y botón que se habilita
+  cuando la extensión anuncie la capacidad.
+
 ## Criterio de aceptación
 
 - Un cliente semestral pasa por el lote, declara el período `YYYY-Sx`, guarda su
   PDF y queda fuera del bucle mensual; los mensuales no se mezclan.
+
