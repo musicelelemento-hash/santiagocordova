@@ -5,7 +5,7 @@ import { getClientIvaFrequency } from './sri';
  * Bridge para comunicarse con la extensión de Chrome "SRI Auto-fill".
  * Envía un mensaje que la extensión puede capturar mediante un content script.
  */
-export const parsePeriodToWorkflowPeriod = (targetPeriod?: { year: number; monthIndex: number } | string): { year: number; monthIndex: number; periodStr: string } | null => {
+export const parsePeriodToWorkflowPeriod = (targetPeriod?: { year: number; monthIndex: number } | string): { year: number; monthIndex: number; periodStr: string; semester?: 'S1' | 'S2' } | null => {
   if (!targetPeriod) return null;
   if (typeof targetPeriod === 'object' && targetPeriod.year && typeof targetPeriod.monthIndex === 'number') {
     const periodStr = `${targetPeriod.year}-${String(targetPeriod.monthIndex + 1).padStart(2, '0')}`;
@@ -13,6 +13,19 @@ export const parsePeriodToWorkflowPeriod = (targetPeriod?: { year: number; month
   }
   if (typeof targetPeriod === 'string') {
     const clean = targetPeriod.split(':')[0].trim();
+    // Semestral: 2026-S1 / 2026-S2
+    const semestral = clean.match(/^(\d{4})-S([12])$/i);
+    if (semestral) {
+      const year = parseInt(semestral[1], 10);
+      const semester = `S${semestral[2]}` as 'S1' | 'S2';
+      // monthIndex 6 = julio (cierre S1), 0 = enero (cierre S2 del año anterior)
+      return {
+        year,
+        monthIndex: semester === 'S1' ? 6 : 0,
+        periodStr: `${year}-${semester}`,
+        semester,
+      };
+    }
     const match = clean.match(/^(\d{4})-(\d{2})$/);
     if (match) {
       const year = parseInt(match[1], 10);
@@ -337,6 +350,7 @@ export const sendBatchDeclarationToExtension = (
       declarationType,
       mode,
       targetPeriod: parsedPeriod ? parsedPeriod.periodStr : undefined,
+      semester: parsedPeriod?.semester,
       workflowPeriod: parsedPeriod ? { year: parsedPeriod.year, monthIndex: parsedPeriod.monthIndex } : undefined,
       clients: validBatchClients.map(c => {
         const decls: any[] = c.declarations || (c as any).declaration_history || [];

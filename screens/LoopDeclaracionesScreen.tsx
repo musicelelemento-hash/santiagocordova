@@ -346,6 +346,18 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
       })
       .sort((a, b) => String(a.cliente.name || '').localeCompare(String(b.cliente.name || ''), 'es'));
   }, [clients, semestreActual]);
+
+  const semestrePendientes = useMemo(
+    () => semestrales.filter((s) => !s.declarado),
+    [semestrales],
+  );
+
+  const ventanaSemestralAbierta = useMemo(() => {
+    const hoy = new Date();
+    const mes = hoy.getMonth() + 1;
+    return semestreActual.endsWith('S1') ? mes === 7 : mes === 1;
+  }, [semestreActual]);
+
   const promedio = useMemo(() => promedioPorClienteMs(historial), [historial]);
   const estimadoRestante = useMemo(
     () => estimarMsRestantes(resumen.listos.length, historial),
@@ -1091,6 +1103,21 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
                 <strong className="text-amber-300">
                   {semestrales.filter((s) => s.pagado).length}
                 </strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled
+                title="En preparación: falta el modo semestral en la extensión Nueva Luz (período S1/S2 y formulario 104 semestral)."
+                className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-bold text-slate-400 disabled:opacity-60"
+              >
+                Correr semestrales ({semestrePendientes.length}) — en preparación
+              </button>
+              <span className="text-[10px] text-slate-500">
+                {ventanaSemestralAbierta
+                  ? 'Ventana abierta para presentar el semestre.'
+                  : `Se habilita en ${semestreActual.endsWith('S1') ? 'julio' : 'enero'} ${semestreActual.endsWith('S1') ? semestreActual.slice(0, 4) : Number(semestreActual.slice(0, 4)) + 1}.`}
               </span>
             </div>
             <div className="max-h-56 overflow-auto rounded-lg border border-white/10">
