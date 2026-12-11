@@ -66,14 +66,15 @@ Santiago hará el recorrido semestral con Burp. Para no rehacer lo que ya funcio
 búsqueda** y el formulario:
 
 1. **Consulta de comprobantes recibidos** (`comprobantesRecibidos.jsf`):
-   - el POST/AJAX que dispara el botón **Consultar** al elegir Año/Mes/Día;
-   - si existe un parámetro de **rango o semestre** (o si solo hay Año/Mes/Día
-     con Día = “Todos”, como hoy);
-   - la respuesta con la tabla de comprobantes.
-2. **Formulario 104**: cómo se elige el **período semestral** (opción del combo,
-   parámetro, pantalla previa) antes de llenar casilleros.
-3. **Envío de la declaración**: request/response del submit.
-4. **PDF oficial**: URL o generación del comprobante, para nombrarlo `S1/S2`.
+   - **Confirmado por Santiago: los recibidos son iguales.** No se cambia nada
+     del flujo de comprobantes recibidos ni de su búsqueda.
+2. **Formulario 104**: ya implementado el wizard semestral en la extensión:
+   - obligación `DECLARACIÓN SEMESTRAL IVA`,
+   - año (`somAnio`) y semestre (`somSemestre`),
+   - sin calendario; luego “Siguiente”.
+3. **Envío de la declaración**: request/response del submit (pendiente de la
+   prueba real en ambiente 1).
+4. **PDF oficial**: nombre `S1/S2` (pendiente de verificar en la prueba).
 
 Con eso, el cambio en la extensión queda acotado:
 

@@ -1133,9 +1133,19 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={!soportaSemestral || !ventanaSemestralAbierta || semestrePendientes.length === 0}
+                disabled={
+                  !soportaSemestral ||
+                  (!ventanaSemestralAbierta &&
+                    localStorage.getItem('sc_semestral_test') !== '1') ||
+                  semestrePendientes.length === 0
+                }
                 onClick={() => {
-                  if (!soportaSemestral || !ventanaSemestralAbierta) return;
+                  if (
+                    !soportaSemestral ||
+                    (!ventanaSemestralAbierta &&
+                      localStorage.getItem('sc_semestral_test') !== '1')
+                  )
+                    return;
                   sendBatchDeclarationToExtension(
                     semestrePendientes.map((s) => s.cliente),
                     'semestral',
@@ -1150,17 +1160,21 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
                   !soportaSemestral
                     ? 'Falta la extensión Nueva Luz actualizada con modo semestral: cuando la actualicemos, avisará con sc_extension_capabilities y este botón se habilita.'
                     : !ventanaSemestralAbierta
-                    ? `Ventana cerrada: el ${nombreSemestre(semestreActual)} se presenta en ${presentacionSemestre(semestreActual)}.`
+                    ? `Ventana cerrada: el ${nombreSemestre(semestreActual)} se presenta en ${presentacionSemestre(semestreActual)}. Para probar ahora: localStorage.setItem('sc_semestral_test','1') y recargá.`
                     : `Enviar lote semestral (${semestrePendientes.length} pendientes sin comprobante).`
                 }
                 className={`rounded-lg px-2.5 py-1 text-[10px] font-bold ${
-                  soportaSemestral && ventanaSemestralAbierta && semestrePendientes.length > 0
+                  soportaSemestral &&
+                  (ventanaSemestralAbierta ||
+                    localStorage.getItem('sc_semestral_test') === '1') &&
+                  semestrePendientes.length > 0
                     ? 'bg-violet-500 text-white hover:bg-violet-400'
                     : 'cursor-not-allowed border border-white/10 bg-white/5 text-slate-400'
                 }`}
               >
                 Correr semestrales ({semestrePendientes.length})
                 {!soportaSemestral ? ' — extensión pendiente' : ''}
+                {ventanaSemestralAbierta ? '' : ' — fuera de ventana'}
               </button>
               <span className="text-[10px] text-slate-500">
                 {ventanaSemestralAbierta
