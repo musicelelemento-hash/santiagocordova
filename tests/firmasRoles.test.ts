@@ -40,9 +40,9 @@ describe('Rol de firma (.p12)', () => {
 
   it('días para vencer: negativos si caducó, null si no hay fecha', () => {
     const hoy = new Date(2026, 11, 18);
-    // '2026-12-25' se parsea como medianoche UTC (18:00 del 24 en Ecuador):
-    // el cálculo es por días de calendario, así que da 6 y no 7.
-    expect(diasParaVencer('2026-12-25', hoy)).toBe(6);
+    // 18-dic → 25-dic = 7 días de calendario (comparación en UTC, sin depender
+    // de la zona horaria: da lo mismo en Ecuador que en Vercel).
+    expect(diasParaVencer('2026-12-25', hoy)).toBe(7);
     expect(diasParaVencer('2026-12-10', hoy)).toBeLessThan(0);
     expect(diasParaVencer(undefined, hoy)).toBeNull();
   });

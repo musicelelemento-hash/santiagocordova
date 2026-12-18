@@ -59,13 +59,25 @@ export function compararPorVigencia(a: { expiration?: string }, b: { expiration?
     return ta - tb;
 }
 
-/** Días que faltan para vencer (negativo = caducada). `null` si no hay fecha. */
+/**
+ * Días que faltan para vencer (negativo = caducada). `null` si no hay fecha.
+ *
+ * 19-dic-2026: cálculo por FECHA DE CALENDARIO, sin depender de la zona horaria.
+ * Antes `new Date('2026-12-25')` se parseaba en UTC (18:00 del 24 en Ecuador) y
+ * daba 6 días en Ecuador pero 7 en UTC (Vercel) → el test fallaba en el build.
+ * Ahora se toma la parte `YYYY-MM-DD` literal y se compara en UTC.
+ */
 export function diasParaVencer(expiration?: string, ahora: Date = new Date()): number | null {
     if (!expiration) return null;
-    const exp = new Date(expiration);
-    if (isNaN(exp.getTime())) return null;
-    exp.setHours(0, 0, 0, 0);
-    const hoy = new Date(ahora);
-    hoy.setHours(0, 0, 0, 0);
-    return Math.ceil((exp.getTime() - hoy.getTime()) / 86400000);
+    const m = String(expiration).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    let expDia: number;
+    if (m) {
+        expDia = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    } else {
+        const exp = new Date(expiration);
+        if (isNaN(exp.getTime())) return null;
+        expDia = Date.UTC(exp.getFullYear(), exp.getMonth(), exp.getDate());
+    }
+    const hoyDia = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    return Math.round((expDia - hoyDia) / 86400000);
 }

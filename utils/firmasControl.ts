@@ -18,15 +18,24 @@ export interface ClienteControl {
 
 export type EstadoFirma = 'activa' | 'por_vencer' | 'vencida' | 'sin_firma';
 
-/** Días que faltan para vencer (negativo = caducada). null si no hay fecha. */
+/**
+ * Días que faltan para vencer (negativo = caducada). null si no hay fecha.
+ * 19-dic-2026: por fecha de calendario (UTC) — no depende de la zona horaria,
+ * para que dé lo mismo en Ecuador (UTC-5) que en el build (UTC).
+ */
 export function diasHastaVencer(expiration?: string, ahora: Date = new Date()): number | null {
     if (!expiration) return null;
-    const exp = new Date(expiration);
-    if (isNaN(exp.getTime())) return null;
-    exp.setHours(0, 0, 0, 0);
-    const hoy = new Date(ahora);
-    hoy.setHours(0, 0, 0, 0);
-    return Math.ceil((exp.getTime() - hoy.getTime()) / 86400000);
+    const m = String(expiration).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    let expDia: number;
+    if (m) {
+        expDia = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    } else {
+        const exp = new Date(expiration);
+        if (isNaN(exp.getTime())) return null;
+        expDia = Date.UTC(exp.getFullYear(), exp.getMonth(), exp.getDate());
+    }
+    const hoyDia = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    return Math.round((expDia - hoyDia) / 86400000);
 }
 
 /** Estado de la firma de un cliente, para listar quién está sin firma activa. */

@@ -65,8 +65,9 @@ describe('Avisos de renovación', () => {
     expect(etiquetaOrigen(undefined)).toContain('desconocido');
   });
 
-  it('diasHastaVencer funciona con fechas', () => {
-    expect(diasHastaVencer('2026-12-25', HOY)).toBe(6);
+  it('diasHastaVencer funciona con fechas (días de calendario, sin depender de la zona horaria)', () => {
+    // 18-dic → 25-dic = 7 días de calendario, igual en Ecuador (UTC-5) que en UTC.
+    expect(diasHastaVencer('2026-12-25', HOY)).toBe(7);
     expect(diasHastaVencer(undefined, HOY)).toBeNull();
   });
 });
