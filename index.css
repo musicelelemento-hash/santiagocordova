@@ -148,6 +148,18 @@ h1, h2, h3, h4 {
     border-color: hsla(var(--primary), 0.2);
 }
 
+/* 18-dic-2026 · Tema claro: que las tarjetas "premium" de Firmas no queden
+   planes y con bordes invisibles sobre el fondo slate-50. */
+:root:not(.dark) .glass-card-premium {
+    background: hsla(var(--surface), 0.98);
+    border-color: hsla(var(--foreground), 0.10);
+    box-shadow: var(--architect-shadow), 0 0 0 1px hsla(var(--foreground), 0.03);
+}
+:root:not(.dark) .glass-card-premium:hover {
+    box-shadow: 0 18px 45px -18px rgba(15, 23, 42, 0.18), 0 0 0 1px hsla(var(--primary), 0.12);
+    border-color: hsla(var(--primary), 0.28);
+}
+
 .tactical-glow-primary {
     box-shadow: 0 0 40px -10px hsla(var(--primary), 0.3);
 }
@@ -661,6 +673,13 @@ h1, h2, h3, h4 {
 
 .touch-scale:active {
     transform: scale(0.96) translateY(2px);
+}
+
+/* 18-dic-2026: al imprimir el expediente de firma (.p12), que sólo salga la
+   hoja del expediente; el resto de la pantalla (sidebar, dock, etc.) se oculta.
+   Se activa porque el modal queda montado con body#print-ficha. */
+@media print {
+    body.print-ficha > *:not(.print-ficha-raiz) { display: none !important; }
 }
 
 /* --- PRINT & REPORTING UTILITIES --- */

@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { useAppStore } from '../../store/useAppStore';
 import { extractP12Metadata, isValidRuc, isValidCedula } from '../../utils/p12Reader';
+import { buildBackupPasswordCandidates } from '../../utils/p12PasswordBackup';
 import { useToast } from '../../context/ToastContext';
 import { Client, StoredFile, TaxRegime, TaxProfile } from '../../types';
 import { UnifiedStorageService } from '../../services/unifiedStorageService';
@@ -234,82 +235,19 @@ const evaluateExpirationComparison = (newExpDate?: Date, existingClient?: Client
 };
 
 const generatePasswordCandidates = (client?: Client, fileName?: string, rucOrCedula?: string, storedPasswords?: (string | undefined)[]): string[] => {
-    const candidates = new Set<string>();
+    // La lógica vive en utils/p12PasswordBackup.ts (probada en tests/).
+    // Aquí sólo sumamos el nombre que se puede sacar del propio archivo.
+    const nameFromFile = parseNameFromFileName(fileName || '');
+    const names = [client?.name, nameFromFile].filter(Boolean).join(' ');
+    const base = buildBackupPasswordCandidates(
+        { ruc: client?.ruc, sriPassword: client?.sriPassword, electronicSignaturePassword: client?.electronicSignaturePassword, name: names },
+        rucOrCedula,
+    );
 
-    (storedPasswords || []).forEach(p => {
-        if (p && p.trim()) candidates.add(p.trim());
-    });
-
-    if (client && client.sriPassword) candidates.add(client.sriPassword.trim());
-    if (client && client.electronicSignaturePassword) candidates.add(client.electronicSignaturePassword.trim());
-
-    const nameFromCert = parseNameFromFileName(fileName || '');
-    const clientName = client ? client.name : '';
-    
-    // Extraer tokens también del propio nombre de archivo
-    const fileNameClean = (fileName || '').replace(/\.p12|\.pfx/gi, '');
-    const fileNameWords = fileNameClean.replace(/[\._\-\(\)\d]+/g, ' ').split(/\s+/).filter(w => w.length >= 3);
-
-    const tokensClient = extractValidPasswordNameTokens(clientName);
-    const tokensCert = extractValidPasswordNameTokens(nameFromCert);
-    const tokensFile = extractValidPasswordNameTokens(fileNameWords.join(' '));
-    
-    const allTokens = Array.from(new Set([...tokensClient, ...tokensCert, ...tokensFile]));
-
-    const cleanRuc = (rucOrCedula || (client ? client.ruc : '') || '').replace(/\D/g, '');
-    const first4Ruc = cleanRuc.length >= 4 ? cleanRuc.slice(0, 4) : '';
-    const last4Ruc = cleanRuc.length >= 4 ? cleanRuc.slice(-4) : '';
-    const cedula = cleanRuc.length >= 10 ? cleanRuc.slice(0, 10) : '';
-
-    const formattedTokens = allTokens.map(clean => clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase());
-
-    const years = ['2026', '2025', '2024', '2023', '2027'];
-    const specialSymbols = ['', '#@', '#', '@', '.', '*', '!', '$'];
-
-    // 1. Cédula y RUC con y sin caracteres especiales
-    if (cleanRuc) {
-        candidates.add(cleanRuc);
-        if (cedula) candidates.add(cedula);
-        specialSymbols.forEach(sym => {
-            if (sym) {
-                candidates.add(`${cleanRuc}${sym}`);
-                if (cedula) candidates.add(`${cedula}${sym}`);
-            }
-        });
-    }
-
-    // 2. Patrones Estándar SRI / Empresas Certificadoras
-    const sriPrefixes = ['Sri', 'Sri.', 'Firma', 'Clave', 'Ecuafact', 'Security', 'Anf', 'Consejo'];
-    sriPrefixes.forEach(pref => {
-        years.forEach(y => {
-            specialSymbols.forEach(sym => {
-                candidates.add(`${pref}${y}${sym}`);
-            });
-        });
-    });
-
-    // 3. Nombres / Apellidos + Años + Símbolos (ej: Malla2026, Pillco1972#@, Ortega2026#@, Jose2026)
-    formattedTokens.forEach(t => {
-        years.forEach(y => {
-            specialSymbols.forEach(sym => {
-                candidates.add(`${t}${y}${sym}`);
-            });
-        });
-
-        // Combinaciones con los 4 primeros/últimos dígitos de Cédula/RUC
-        if (first4Ruc) {
-            specialSymbols.forEach(sym => {
-                candidates.add(`${t}${first4Ruc}${sym}`);
-            });
-        }
-        if (last4Ruc) {
-            specialSymbols.forEach(sym => {
-                candidates.add(`${t}${last4Ruc}${sym}`);
-            });
-        }
-    });
-
-    return Array.from(candidates);
+    // Primero: contraseñas ya guardadas en el cliente / bóveda
+    const stored = (storedPasswords || []).filter((p): p is string => !!p && !!p.trim()).map(p => p.trim());
+    const ordered = [...new Set([...stored, ...(client?.sriPassword ? [client.sriPassword.trim()] : []), ...(client?.electronicSignaturePassword ? [client.electronicSignaturePassword.trim()] : [])])];
+    return [...new Set([...ordered, ...base])];
 };
 
 export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOpen, onClose }) => {
@@ -320,6 +258,8 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
     const [queue, setQueue] = useState<P12ItemQueue[]>([]);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    /** Firma en la que se está probando/adivinando la clave (bloquea solo esa fila). */
+    const [guessingItemId, setGuessingItemId] = useState<string | null>(null);
     const [queueFilterTab, setQueueFilterTab] = useState<'unlocked' | 'locked' | 'omitted' | 'all'>('unlocked');
 
     const filteredQueue = useMemo(() => {
@@ -387,61 +327,114 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
         }
     };
 
-    const processQueueItemMatching = (item: P12ItemQueue, manualRucOverride?: string, clientOverride?: Client): P12ItemQueue => {
+    /**
+     * Aplica el resultado de descifrar una firma: busca al cliente real por el
+     * RUC del certificado, compara caducidades y decide el destino por defecto.
+     */
+    const finalizeUnlockedItem = (res: P12ItemQueue, matchedClient: Client | undefined, originalItem: P12ItemQueue): P12ItemQueue => {
+        let finalMatched = matchedClient;
+        if (res.metadata?.ruc) {
+            const rucClean = res.metadata.ruc.replace(/\D/g, '');
+            if (rucClean.length >= 9) {
+                const matchedByMeta = clients.find(c => {
+                    const cRucClean = c.ruc.replace(/\D/g, '');
+                    return cRucClean.includes(rucClean.slice(0, 10)) || rucClean.includes(cRucClean.slice(0, 10));
+                });
+                if (matchedByMeta) finalMatched = matchedByMeta;
+            }
+        }
+
+        const expCompFinal = evaluateExpirationComparison(res.metadata?.notAfter, finalMatched, originalItem.fileName);
+
+        let resolvedSaveMode: SaveModeOption = 'backup_only';
+        if (expCompFinal.status === 'duplicate' || expCompFinal.status === 'older') {
+            resolvedSaveMode = 'omit';
+        } else if (finalMatched) {
+            resolvedSaveMode = finalMatched.requiresDeclarations ? 'create_client' : (finalMatched.clientType === 'solo_plan' ? 'system_only' : 'signature_only');
+        } else {
+            resolvedSaveMode = 'backup_only';
+        }
+
+        return {
+            ...res,
+            matchedClient: finalMatched,
+            expirationComparison: expCompFinal,
+            saveMode: resolvedSaveMode
+        };
+    };
+
+    /** Sólo prepara la fila: datos de cliente + sugerencias. NO adivina la clave. */
+    const prepareQueueItem = (item: P12ItemQueue, manualRucOverride?: string, clientOverride?: Client): P12ItemQueue => {
         const rucToUse = manualRucOverride !== undefined ? manualRucOverride : item.manualRucInput;
         const matchedClient = clientOverride || findMatchingClient(item.fileName, rucToUse, clients, item.metadata?.ruc);
         const extractedName = parseNameFromFileName(item.fileName);
-        
+
         const possibleNumbers = extractPossibleRucOrCedula(item.fileName);
         const rucForPattern = item.metadata?.ruc || rucToUse || (possibleNumbers[0] || '');
 
         const candidates = generatePasswordCandidates(matchedClient, item.fileName, rucForPattern);
 
-        let updatedItem: P12ItemQueue = {
+        return {
             ...item,
             manualRucInput: rucToUse,
             possibleClientHint: matchedClient,
             extractedNameFromCert: extractedName,
             candidateSuggestions: candidates.slice(0, 12)
         };
+    };
 
-        for (const candPassword of candidates) {
-            const res = tryUnlockItem(updatedItem, candPassword);
-            if (res.status === 'unlocked') {
-                let finalMatched = matchedClient;
-                if (res.metadata?.ruc) {
-                    const rucClean = res.metadata.ruc.replace(/\D/g, '');
-                    if (rucClean.length >= 9) {
-                        const matchedByMeta = clients.find(c => {
-                            const cRucClean = c.ruc.replace(/\D/g, '');
-                            return cRucClean.includes(rucClean.slice(0, 10)) || rucClean.includes(cRucClean.slice(0, 10));
-                        });
-                        if (matchedByMeta) finalMatched = matchedByMeta;
-                    }
+    /**
+     * 17-dic-2026 · «Adivinar la clave» como SEGUNDA opción (pedido del usuario).
+     *
+     * Antes se probaban ~500-600 contraseñas por firma en el hilo principal al
+     * subir el archivo: con 2-3 firmas el modal quedaba «colgado» varios
+     * segundos. Ahora:
+     *   1. Se prepara la fila sin intentar contraseñas.
+     *   2. Sólo si el usuario la pide (botón «Adivinar clave») se prueba,
+     *      cediendo el hilo entre intentos para que la UI no se congele.
+     */
+    const guessPasswordForItem = async (itemId: string) => {
+        // setQueue con callback no se ejecuta de forma síncrona en React 18:
+        // se lee el estado actual primero, sin apoyarse en efectos secundarios
+        // dentro del updater.
+        const target = queue.find(q => q.id === itemId);
+        if (!target) return;
+        const matchedClient = target.possibleClientHint;
+        const possibleNumbers = extractPossibleRucOrCedula(target.fileName);
+        const rucForPattern = target.metadata?.ruc || target.manualRucInput || (possibleNumbers[0] || '');
+        const candidates = generatePasswordCandidates(matchedClient, target.fileName, rucForPattern);
+
+        setGuessingItemId(itemId);
+        try {
+            let found: P12ItemQueue | null = null;
+            for (let i = 0; i < candidates.length; i++) {
+                const cand = candidates[i];
+                const res = tryUnlockItem(target, cand);
+                if (res.status === 'unlocked') {
+                    found = finalizeUnlockedItem({ ...res, unlockedViaPattern: cand }, matchedClient, target);
+                    break;
                 }
-
-                const expCompFinal = evaluateExpirationComparison(res.metadata?.notAfter, finalMatched, item.fileName);
-
-                let resolvedSaveMode: SaveModeOption = 'backup_only';
-                if (expCompFinal.status === 'duplicate' || expCompFinal.status === 'older') {
-                    resolvedSaveMode = 'omit';
-                } else if (finalMatched) {
-                    resolvedSaveMode = finalMatched.requiresDeclarations ? 'create_client' : (finalMatched.clientType === 'solo_plan' ? 'system_only' : 'signature_only');
-                } else {
-                    resolvedSaveMode = 'backup_only';
+                // Cada ~12 intentos, devolver el hilo al navegador (la UI respira)
+                if (i % 12 === 11) {
+                    await new Promise(resolve => setTimeout(resolve, 0));
                 }
-
-                return {
-                    ...res,
-                    matchedClient: finalMatched,
-                    expirationComparison: expCompFinal,
-                    saveMode: resolvedSaveMode,
-                    unlockedViaPattern: candPassword
-                };
             }
-        }
 
-        return updatedItem;
+            setQueue(prev => prev.map(q => {
+                if (q.id !== itemId) return q;
+                if (found) return found;
+                // Vuelve a «Clave Pendiente» (no 'error'), para que siga
+                // apareciendo en la pestaña correcta y el usuario escríbala.
+                return {
+                    ...q,
+                    status: 'pending' as const,
+                    errorMessage: undefined
+                };
+            }));
+            if (!found) toast.info('No se pudo adivinar la clave de esa firma. Escríbela manualmente.');
+        } finally {
+            setGuessingItemId(null);
+        }
     };
 
 
@@ -449,11 +442,11 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
         if (!files || files.length === 0) return;
 
         setIsProcessing(true);
-        await new Promise(res => setTimeout(res, 500));
+        // 1. Sólo leer los archivos (rápido). NO adivinar claves aquí: era lo que
+        //    trababa el modal al subir 2-3 firmas.
+        await new Promise(res => setTimeout(res, 120));
 
         const newQueueItems: P12ItemQueue[] = [];
-        const seenSignaturesInBatch = new Set<string>();
-        let discardedDuplicatesCount = 0;
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
@@ -463,7 +456,7 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
 
             try {
                 const b64 = await fileToBase64(file);
-                let item: P12ItemQueue = {
+                const item: P12ItemQueue = {
                     id: uuidv4(),
                     file,
                     base64Content: b64,
@@ -474,26 +467,7 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
                     status: 'pending'
                 };
 
-                const processed = processQueueItemMatching(item);
-
-                const isDuplicateInDB = processed.expirationComparison?.status === 'duplicate';
-                const signatureSignatureHash = `${processed.metadata?.ruc || ''}_${processed.metadata?.notAfter?.getTime() || ''}_${cleanFileName(processed.fileName)}`;
-                const isDuplicateInBatch = seenSignaturesInBatch.has(signatureSignatureHash) && processed.status === 'unlocked';
-
-                if (isDuplicateInDB || isDuplicateInBatch) {
-                    processed.saveMode = 'omit';
-                    if (!processed.errorMessage) {
-                        processed.errorMessage = isDuplicateInDB 
-                            ? '⚠️ FIRMA YA REGISTRADA: Esta fecha de caducidad coincide con la firma activa en el sistema.' 
-                            : '⚠️ DUPLICADA EN LOTE: Firma repetida dentro del mismo lote subido.';
-                    }
-                    discardedDuplicatesCount++;
-                }
-
-                if (processed.status === 'unlocked' && signatureSignatureHash) {
-                    seenSignaturesInBatch.add(signatureSignatureHash);
-                }
-                newQueueItems.push(processed);
+                newQueueItems.push(prepareQueueItem(item));
             } catch (err) {
                 console.error("Error reading p12 file:", err);
             }
@@ -503,34 +477,33 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
         setIsProcessing(false);
 
         if (newQueueItems.length > 0) {
-            if (discardedDuplicatesCount > 0) {
-                toast.success(`⚡ ${newQueueItems.length} firmas cargadas. Se marcaron ${discardedDuplicatesCount} firmas como Omitidas/Duplicadas.`);
-            } else {
-                toast.success(`⚡ Cargadas ${newQueueItems.length} firmas a la cola.`);
-            }
-        } else if (discardedDuplicatesCount > 0) {
-            toast.info(`ℹ️ Las ${discardedDuplicatesCount} firmas seleccionadas ya existen en el sistema con la misma caducidad. Se descartaron automáticamente.`);
+            toast.success(`⚡ ${newQueueItems.length} firmas cargadas. Escribe la clave o pulsa «Adivinar clave» en cada una.`);
         }
     };
 
     const handleSelectClientForQueueItem = (itemId: string, selectedClient?: Client) => {
         setQueue(prev => prev.map(item => {
             if (item.id !== itemId) return item;
-            return processQueueItemMatching(item, selectedClient ? selectedClient.ruc : '', selectedClient);
+            return prepareQueueItem(item, selectedClient ? selectedClient.ruc : '', selectedClient);
         }));
     };
 
     const handleSearchRucForQueueItem = (itemId: string) => {
         setQueue(prev => prev.map(item => {
             if (item.id !== itemId) return item;
-            return processQueueItemMatching(item);
+            return prepareQueueItem(item);
         }));
     };
 
+    /** Contraseña escrita a mano: SIEMPRE es el camino principal. */
     const handleTestPassword = (itemId: string, passwordValue: string) => {
+        if (!passwordValue || !passwordValue.trim()) return;
         setQueue(prev => prev.map(item => {
             if (item.id !== itemId) return item;
-            return tryUnlockItem(item, passwordValue);
+            const res = tryUnlockItem(item, passwordValue.trim());
+            return res.status === 'unlocked'
+                ? finalizeUnlockedItem(res, item.possibleClientHint, item)
+                : res;
         }));
     };
 
@@ -794,7 +767,8 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
                         </div>
                         <h3 className="text-base font-black text-white">Filtro de Descarte con Precisión de Fecha</h3>
                         <p className="text-xs text-slate-300 leading-relaxed">
-                            Descarta firmas con la misma fecha de caducidad (evitando desfases por huso horario) y conserva únicamente renovaciones nuevas.
+                            Escribe la clave de cada firma (lo normal) o, si no la tienes a mano, pulsa «Adivinar clave» como segunda opción.
+                            Al subir ya no se prueban claves automáticamente: el lote se carga al instante.
                         </p>
                     </div>
 
@@ -1234,10 +1208,25 @@ export const BulkP12UploaderModal: React.FC<BulkP12UploaderModalProps> = ({ isOp
                                                 <button
                                                     onClick={() => handleTestPassword(item.id, item.passwordInput)}
                                                     className="px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold uppercase transition-all shadow-md active:scale-95 flex items-center gap-1"
-                                                    title="Probar contraseña manual"
+                                                    title="Probar la contraseña escrita"
                                                 >
                                                     {isUnlocked ? <Check size={14} /> : <Unlock size={14} />}
                                                 </button>
+
+                                                {/* 2da opción: adivinar la clave (sólo si se pide) */}
+                                                {!isUnlocked && (
+                                                    <button
+                                                        onClick={() => guessPasswordForItem(item.id)}
+                                                        disabled={guessingItemId === item.id}
+                                                        className="px-3 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-xl text-[10px] font-bold uppercase transition-all border border-amber-500/40 flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
+                                                        title="Buscar la clave por patrones (cédula, nombre + año, SRI2026, etc.)"
+                                                    >
+                                                        {guessingItemId === item.id
+                                                            ? <RefreshCw size={13} className="animate-spin" />
+                                                            : <Sparkles size={13} />}
+                                                        {guessingItemId === item.id ? 'Buscando…' : 'Adivinar clave'}
+                                                    </button>
+                                                )}
 
                                                 <button
                                                     onClick={() => handleRemoveItem(item.id)}

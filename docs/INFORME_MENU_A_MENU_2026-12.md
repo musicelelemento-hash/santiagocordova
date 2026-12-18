@@ -171,7 +171,19 @@ herramientas). Si se usa como respaldo de WhatsApp, dejarlo con una tarjeta de
 estado.
 
 ### 2.12 Firmas, Reportes, Auditoría, Ajustes, Servicios, CRM, Tienda, Crecer
-- **Firmas:** correcta; sólo unificar estilo.
+- **Firmas:** ✅ ya potenciada el 18-dic-2026 (ver «Ideas para Firmas super pro» abajo):
+  roles cliente/externo con-sin-RUC, orden y grupos por vigencia, checklist de
+  requisitos por firma, enlace al facturador y buzón offline.
+  **Ideas que quedan como siguientes pasos** (no hechas todavía):
+  - **Alertas de renovación** (30/15/7 días) por WhatsApp/correo desde el mismo
+    botón o una cola; hoy es `wa.me` manual.
+  - **Expediente del cliente externo** (cédula, selfie, RUC, facturador) en una
+    sola ficha imprimible; hoy vive en localStorage del navegador.
+  - **Compartir el checklist entre computadoras** (pasarlo a Supabase).
+  - **Histórico de firma** (qué .p12 se reemplazó por cuál) por renovación.
+  - **Filtro por vencimiento en la bóveda** (ordenar ya funciona; un selector
+    «vence en X días» sería el siguiente paso).
+  - **Exportar a Excel** la cartera de firmas con vigencia y facturador.
 - **Reportes IA:** útil; añadir informe mensual por grupo/cliente (fase 4).
 - **Auditoría:** correcta.
 - **Ajustes:** es donde deben vivir **plantillas de WhatsApp**, tarifas y

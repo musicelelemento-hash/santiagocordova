@@ -3,7 +3,7 @@ import {
     KeyRound, ShieldCheck, ShieldOff, PhoneCall, AlertTriangle,
     CheckCircle2, ArrowRight, Search, FileText, Check, Copy, ExternalLink,
     List, LayoutGrid, UploadCloud, Archive, Eye, EyeOff, UserPlus, Trash2, Laptop, Shield,
-    ShoppingBag, Lock, Camera, Globe, RefreshCw, Download, Cloud, Filter
+    ShoppingBag, Lock, Camera, Globe, RefreshCw, Download, Cloud, Filter, ArrowUpDown, History, BellRing, X
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -12,10 +12,17 @@ import { Client, TaxRegime } from '../types';
 import { useToast } from '../context/ToastContext';
 import { Modal } from '../components/ui/Modal';
 import { BulkP12UploaderModal } from '../components/features/BulkP12UploaderModal';
+import { FirmaRequisitosCard } from '../components/features/FirmaRequisitosCard';
 import { v4 as uuidv4 } from 'uuid';
 import { type Screen } from '../types';
 import { downloadStoredFile } from '../services/fileService';
 import { isValidRuc } from '../utils/p12Reader';
+import { rolDeFirma, rolDeRespaldo, compararPorVigencia, diasParaVencer } from '../utils/firmasRoles';
+import { listarFichas, guardarFicha } from '../services/firmasFicha';
+import { revisarAvisosDeFirmas, contarAvisosPendientes, resumenCarteraFirmas } from '../services/firmasAlertas';
+import { estadoDeFirma, diasHastaVencer, mensajeRenovacion, etiquetaOrigen } from '../utils/firmasControl';
+import { FirmaExpedienteModal } from '../components/features/FirmaExpedienteModal';
+import { FirmaFichaModal } from '../components/features/FirmaFichaModal';
 
 interface FirmasScreenProps {
     navigate: (screen: any, options?: any) => void;
@@ -23,6 +30,31 @@ interface FirmasScreenProps {
 
 type FirmasTab = 'vigentes' | 'con-ruc' | 'solo-firma' | 'sin-firma' | 'respaldos-externos';
 type ViewMode = 'lineal' | 'tarjetas';
+type RoleFilter = 'todos' | 'clientes' | 'externos';
+type SortMode = 'vigencia' | 'nombre';
+
+/** 18-dic: origen de la firma (¿la compró a nosotros, ya la tenía, otro lado?). */
+type OrigenFirma = 'nosotros' | 'propia' | 'otro' | 'desconocido';
+
+/** Ficha extendida (en la nube) que completa al cliente con lo que `clients` no tiene. */
+interface FirmaFichaLocal {
+    clave: string;
+    origen_firma?: OrigenFirma;
+    origen_nota?: string;
+    contador_nombre?: string;
+    contador_ruc?: string;
+    contacto_tel?: string;
+    contacto_email?: string;
+    requisitos?: Record<string, boolean | undefined>;
+    expediente?: { entregado?: boolean; fecha?: string };
+    alerta_whatsapp?: boolean;
+    alerta_email?: boolean;
+    alerta_dias?: number;
+    ultimo_aviso?: string | null;
+    bitacora?: Array<{ cuando: string; tipo: string; nota?: string }>;
+    emisor?: string;
+    caducidad?: string | null;
+}
 
 interface BackupSignatureItem {
     id: string;
@@ -37,6 +69,30 @@ interface BackupSignatureItem {
     fileContent?: string;
 }
 
+const RESUMEN_COLORES: Record<string, { bg: string; txt: string; border: string }> = {
+    emerald: { bg: 'bg-emerald-500/10', txt: 'text-emerald-600 dark:text-emerald-300', border: 'border-emerald-500/25' },
+    amber: { bg: 'bg-amber-500/10', txt: 'text-amber-700 dark:text-amber-300', border: 'border-amber-500/25' },
+    rose: { bg: 'bg-rose-500/10', txt: 'text-rose-600 dark:text-rose-300', border: 'border-rose-500/25' },
+    teal: { bg: 'bg-tertiary/10', txt: 'text-tertiary', border: 'border-tertiary/25' },
+    purple: { bg: 'bg-purple-500/10', txt: 'text-purple-600 dark:text-purple-300', border: 'border-purple-500/25' },
+    slate: { bg: 'bg-foreground/5', txt: 'text-on-surface-variant', border: 'border-foreground/10' },
+    sky: { bg: 'bg-sky-500/10', txt: 'text-sky-600 dark:text-sky-300', border: 'border-sky-500/25' },
+};
+
+const ResumenCard: React.FC<{ label: string; valor: number; color: keyof typeof RESUMEN_COLORES; onClick?: () => void }> = ({ label, valor, color, onClick }) => {
+    const c = RESUMEN_COLORES[color] || RESUMEN_COLORES.slate;
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={`flex flex-col items-start gap-0.5 rounded-2xl border ${c.border} ${c.bg} px-4 py-3 text-left transition-all hover:brightness-105 active:scale-[0.98] cursor-pointer`}
+        >
+            <span className={`text-2xl font-black font-mono leading-none ${c.txt}`}>{valor}</span>
+            <span className="text-[9px] font-bold uppercase tracking-wider text-on-surface-variant">{label}</span>
+        </button>
+    );
+};
+
 export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
     const { clients, addClient, updateClient } = useAppStore();
     const { toast } = useToast();
@@ -49,6 +105,31 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [backupSignatures, setBackupSignatures] = useState<BackupSignatureItem[]>([]);
     const [selectedProvider, setSelectedProvider] = useState<string>('all');
+    // 18-dic-2026: separar clientes nuestros de externos y ordenar por vigencia.
+    const [roleFilter, setRoleFilter] = useState<RoleFilter>('todos');
+    const [sortMode, setSortMode] = useState<SortMode>('vigencia');
+    /** Firma a la que se le está revisando la checklist de requisitos. */
+    const [requisitosDe, setRequisitosDe] = useState<{
+        clave: string; nombre: string; ruc?: string; esClienteNuestro: boolean;
+    } | null>(null);
+
+    // ── 18-dic: fichas extendidas (contador, origen, alertas, bitácora) ──
+    const [fichas, setFichas] = useState<Record<string, FirmaFichaLocal>>({});
+    /** Firma cuya ficha se está editando (modal). */
+    const [fichaEditando, setFichaEditando] = useState<{
+        clave: string; nombre: string; ruc?: string; esClienteNuestro: boolean; origenDefault?: string; caducidad?: string;
+    } | null>(null);
+    /** Datos del expediente a imprimir. */
+    const [expedienteDatos, setExpedienteDatos] = useState<import('../components/features/FirmaExpedienteModal').ExpedienteDatos | null>(null);
+    /** (tipos) ExpedienteDatos se importa dinámicamente para no cargar el modal siempre. */
+    /** Lista: clientes nuestros que declaran y NO tienen firma activa (o no la tramitamos). */
+    const [sinFirmaModo, setSinFirmaModo] = useState<'sin' | 'vencidas'>('sin');
+    /** Avisos automáticos pendientes de revisar (fichas con check y cerca de vencer). */
+    const [avisosPendientes, setAvisosPendientes] = useState<number>(0);
+    const [revisandoAvisos, setRevisandoAvisos] = useState<boolean>(false);
+    /** Reporte de la cartera (markdown) para ver/copiar. */
+    const [reporteVisible, setReporteVisible] = useState<string | null>(null);
+    const { systemSettings } = useAppStore();
 
     // Estado para incorporación interactiva de firma desde Bóveda de Respaldos
     const [convertingItem, setConvertingItem] = useState<BackupSignatureItem | null>(null);
@@ -84,6 +165,96 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
         loadBackups();
     }, [isBulkModalOpen, clients]);
 
+    // 18-dic: traer las fichas extendidas de la nube (contador, origen, alertas, bitácora).
+    useEffect(() => {
+        let vivo = true;
+        listarFichas().then(lista => {
+            if (!vivo) return;
+            const mapa: Record<string, FirmaFichaLocal> = {};
+            lista.forEach(f => { mapa[f.clave] = f as FirmaFichaLocal; });
+            setFichas(mapa);
+        }).catch(() => { /* sin nube: queda vacío, no rompe la pantalla */ });
+        return () => { vivo = false; };
+    }, [isBulkModalOpen]);
+
+    // 18-dic: al abrir, contar los avisos automáticos pendientes (no envía todavía).
+    useEffect(() => {
+        contarAvisosPendientes().then(n => setAvisosPendientes(n)).catch(() => {});
+    }, [fichas, isBulkModalOpen]);
+
+    /** Revisa y envía los avisos automáticos configurados (WhatsApp cola + email Resend). */
+    const handleRevisarAvisos = async () => {
+        setRevisandoAvisos(true);
+        try {
+            const res = await revisarAvisosDeFirmas({
+                resendApiKey: systemSettings?.resendApiKey,
+                resendFrom: systemSettings?.resendSenderEmail || 'facturacion@santiagocordova.com',
+            });
+            const total = res.whatsapp + res.email;
+            if (total > 0) {
+                toast.success(`Avisos enviados/encolados: ${res.whatsapp} WhatsApp, ${res.email} correo${res.fallidos ? ` (${res.fallidos} falló)` : ''}.`);
+            } else if (res.fallidos > 0) {
+                toast.error(`No se pudo enviar ${res.fallidos} aviso(s). Revisa la configuración de envío.`);
+            } else {
+                toast.info('No hay avisos pendientes hoy.');
+            }
+            setAvisosPendientes(await contarAvisosPendientes());
+        } catch {
+            toast.error('No se pudieron revisar los avisos.');
+        } finally {
+            setRevisandoAvisos(false);
+        }
+    };
+
+    /** Reporte de la cartera (en vez de Excel) — texto markdown para copiar. */
+    const handleReporteCartera = () => {
+        const entradas = signatureData.withSignature.map(c => {
+            const f = fichaDe(c.ruc);
+            return {
+                titular: c.name,
+                ruc: c.ruc,
+                caducidad: formatExpiry(c.signatureExpirationDate),
+                origen: etiquetaOrigen(f?.origen_firma),
+                contador: f?.contador_nombre,
+                contacto: f?.contacto_tel || f?.contacto_email,
+                estado: estadoDeFirma(c),
+            };
+        });
+        setReporteVisible(resumenCarteraFirmas(entradas));
+    };
+
+    const fichaDe = (ruc?: string, backupId?: string): FirmaFichaLocal | undefined => {
+        if (backupId && fichas[`bk:${backupId}`]) return fichas[`bk:${backupId}`];
+        if (ruc && fichas[`ruc:${ruc.trim()}`]) return fichas[`ruc:${ruc.trim()}`];
+        return undefined;
+    };
+
+    /** Guarda el parche de ficha (la nube manda; si falla, queda local). */
+    const guardarFichaParcial = async (clave: string, parche: Partial<FirmaFichaLocal>) => {
+        const actual = fichas[clave] || { clave };
+        const nueva = { ...actual, ...parche, clave } as FirmaFichaLocal;
+        setFichas(prev => ({ ...prev, [clave]: nueva }));
+        const res = await guardarFicha(nueva as any);
+        if (!res.enNube) toast.info('Guardado localmente; se subirá a la nube cuando haya conexión.');
+    };
+
+    /** Registra un evento en la bitácora de la firma. */
+    const registrarEvento = async (clave: string, tipo: string, nota?: string) => {
+        const actual = fichas[clave] || { clave };
+        const evento = { cuando: new Date().toISOString(), tipo, nota };
+        const nueva = { ...actual, clave, bitacora: [...(actual.bitacora || []), evento] } as FirmaFichaLocal;
+        setFichas(prev => ({ ...prev, [clave]: nueva }));
+        const res = await guardarFicha(nueva as any);
+        if (!res.enNube) toast.info('Bitácora guardada localmente; se subirá a la nube cuando haya conexión.');
+    };
+
+    /** Checks de alerta automática (WhatsApp / email) por firma. */
+    const alternarAlerta = async (clave: string, canal: 'whatsapp' | 'email') => {
+        const actual = fichas[clave] || { clave };
+        const campo = canal === 'whatsapp' ? 'alerta_whatsapp' : 'alerta_email';
+        await guardarFichaParcial(clave, { [campo]: !actual[campo] } as Partial<FirmaFichaLocal>);
+    };
+
     const signatureData = useMemo(() => {
         const q = searchTerm.toLowerCase().trim();
         const active = clients.filter(c => {
@@ -99,24 +270,21 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
             return matchName || matchRuc || matchProvider;
         });
 
-        const getDaysLeft = (expirationDate?: string): number | null => {
-            if (!expirationDate) return null;
-            const exp = new Date(expirationDate);
-            exp.setHours(0, 0, 0, 0);
-            const now = new Date();
-            now.setHours(0, 0, 0, 0);
-            return Math.ceil((exp.getTime() - now.getTime()) / 86400000);
-        };
+        const getDaysLeft = (expirationDate?: string): number | null => diasParaVencer(expirationDate);
 
-        const withSignature = active
+        // 18-dic-2026: rol de la firma (cliente nuestro vs externo).
+        const conRol = active.map(c => ({ c, rol: rolDeFirma(c, true) }));
+        const filtradosPorRol = conRol.filter(({ rol }) =>
+            roleFilter === 'todos' ? true : roleFilter === 'clientes' ? rol === 'cliente' : rol !== 'cliente'
+        ).map(x => x.c);
+
+        const withSignature = filtradosPorRol
             .filter(c => c.signatureFile)
-            .sort((a, b) => {
-                const dA = a.signatureExpirationDate ? new Date(a.signatureExpirationDate).getTime() : Infinity;
-                const dB = b.signatureExpirationDate ? new Date(b.signatureExpirationDate).getTime() : Infinity;
-                return dA - dB;
-            });
+            .sort(sortMode === 'vigencia'
+                ? (a, b) => compararPorVigencia({ expiration: a.signatureExpirationDate }, { expiration: b.signatureExpirationDate })
+                : (a, b) => a.name.localeCompare(b.name));
 
-        const withoutSignature = active
+        const withoutSignature = filtradosPorRol
             .filter(c => !c.signatureFile)
             .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -133,11 +301,19 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
             return d === null || d > 30;
         });
 
-        const conRuc = withSignature.filter(c => c.ruc && c.ruc.trim().length === 13 && c.ruc.trim().endsWith('001') && c.clientType !== 'solo_plan');
-        const soloFirma = withSignature.filter(c => !c.ruc || c.ruc.trim().length !== 13 || !c.ruc.trim().endsWith('001') || c.clientType === 'solo_plan' || (c as any).signatureType === 'temporal_10_30dias');
+        // Clientes que DECLARAMOS: su firma no es externa. (regla pedida el 18-dic)
+        const conRuc = withSignature.filter(c => rolDeFirma(c, true) === 'cliente');
+        const soloFirma = withSignature.filter(c => rolDeFirma(c, true) !== 'cliente');
 
-        return { withSignature, withoutSignature, conRuc, soloFirma, getDaysLeft, expired, expiringSoon, ok };
-    }, [clients, searchTerm, selectedProvider]);
+        // Agrupado para el cuerpo de la tabla: caducadas, vencen ≤30d, vigentes.
+        const gruposVigencia = [
+            { key: 'caducadas', label: 'Caducadas', tone: 'rose', items: expired },
+            { key: 'vencen', label: 'Vencen en ≤30 días', tone: 'amber', items: expiringSoon },
+            { key: 'vigentes', label: 'Vigentes', tone: 'emerald', items: ok },
+        ].filter(g => g.items.length > 0);
+
+        return { withSignature, withoutSignature, conRuc, soloFirma, getDaysLeft, expired, expiringSoon, ok, gruposVigencia };
+    }, [clients, searchTerm, selectedProvider, roleFilter, sortMode]);
 
     const filteredBackupSignatures = useMemo(() => {
         // 1. Desduplicar el arreglo por RUC + Caducidad (o Titular + Nombre de archivo)
@@ -161,16 +337,35 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
             return !existsInActive;
         });
 
-        // 3. Aplicar filtro de búsqueda
+        // 3. Filtro de búsqueda
         const q = searchTerm.toLowerCase().trim();
-        if (!q) return externalOnly;
-        return externalOnly.filter(b => 
+        const porBusqueda = !q ? externalOnly : externalOnly.filter(b =>
             b.titular.toLowerCase().includes(q) ||
             b.ruc.includes(q) ||
             (b.category && b.category.toLowerCase().includes(q)) ||
             (b.provider && b.provider.toLowerCase().includes(q))
         );
-    }, [backupSignatures, clients, searchTerm]);
+
+        // 4. Orden por vigencia (la que vence antes, arriba; las sin fecha al final).
+        return [...porBusqueda].sort(sortMode === 'vigencia'
+            ? (a, b) => compararPorVigencia({ expiration: a.expirationDate }, { expiration: b.expirationDate })
+            : (a, b) => a.titular.localeCompare(b.titular));
+    }, [backupSignatures, clients, searchTerm, sortMode]);
+
+    /**
+     * 18-dic-2026: la bóveda se parte en tres para no mezclar peras con manzanas:
+     *   · clientes nuestros (que declaran) — NO son externos
+     *   · externos con RUC — emitibles
+     *   · externos sin RUC — solo custodia
+     */
+    const gruposRespaldos = useMemo(() => {
+        const conRuc: BackupSignatureItem[] = [];
+        const sinRuc: BackupSignatureItem[] = [];
+        filteredBackupSignatures.forEach(item => {
+            (rolDeRespaldo(item) === 'externo_ruc' ? conRuc : sinRuc).push(item);
+        });
+        return { conRuc, sinRuc };
+    }, [filteredBackupSignatures]);
 
     const facturadorClients = useMemo(() => {
         const q = searchTerm.toLowerCase().trim();
@@ -288,66 +483,124 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
     return (
         <div className="space-y-6 animate-in fade-in duration-300 pb-24 font-sans">
 
-            {/* ── HEADER DE CONTROL DE FIRMAS (Stitch Obsidian Luxury) ── */}
-            <div className="relative overflow-hidden rounded-[2.5rem] border border-foreground/10 border-t-foreground/20 bg-surface-low shadow-2xl backdrop-blur-2xl p-8 md:p-10">
-                <div className="absolute top-0 right-0 w-96 h-96 bg-tertiary/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-                <div className="absolute bottom-0 left-0 w-96 h-96 bg-primary/10 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
+            {/* ── HERO: cabecera limpia + acciones (18-dic: rediseño visual) ── */}
+            <div className="relative overflow-hidden rounded-[2rem] border border-foreground/10 bg-surface-low shadow-xl backdrop-blur-2xl">
+                <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-tertiary via-primary to-purple-500" />
+                <div className="absolute top-0 right-0 h-56 w-56 rounded-full bg-tertiary/10 blur-3xl pointer-events-none" />
 
-                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                    <div className="flex items-center gap-5">
-                        <div className="p-4 rounded-3xl bg-tertiary/15 border border-tertiary/30 text-tertiary shadow-[0_0_15px_rgba(0,168,150,0.3)] shrink-0">
-                            <KeyRound size={32} strokeWidth={2.2} />
+                <div className="relative z-10 flex flex-col gap-6 p-6 md:flex-row md:items-center md:justify-between md:p-8">
+                    <div className="flex items-center gap-4">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-tertiary to-primary text-white shadow-lg shadow-tertiary/30">
+                            <KeyRound size={26} strokeWidth={2.2} />
                         </div>
                         <div>
-                            <div className="flex items-center gap-2 mb-1.5">
-                                <div className="w-2 h-2 rounded-full bg-tertiary animate-pulse shadow-[0_0_8px_rgba(0,168,150,0.8)]" />
-                                <span className="text-[9px] font-bold text-tertiary uppercase tracking-[0.3em]">Auditoría de Certificados Digitales SRI</span>
+                            <div className="mb-1 flex items-center gap-2">
+                                <span className="h-1.5 w-1.5 rounded-full bg-tertiary animate-pulse" />
+                                <span className="text-[9px] font-bold uppercase tracking-[0.3em] text-tertiary">Firmas electrónicas · control</span>
                             </div>
-                            <h1 className="text-3xl sm:text-4xl font-black text-on-surface tracking-tight font-display">
-                                Verificación de Firmas Electrónicas (.p12)
+                            <h1 className="text-2xl font-black tracking-tight text-on-surface font-display sm:text-3xl">
+                                Firmas (.p12)
                             </h1>
-                            <p className="text-xs sm:text-sm text-on-surface-variant mt-1 font-medium font-sans">
-                                Control de vigencia, renovaciones automáticas y Bóveda General de Clientes Esporádicos y Ventas Externas.
+                            <p className="mt-1 text-xs font-medium text-on-surface-variant">
+                                Cada firma en su lugar: tus clientes, las externas, su vigencia y de dónde salieron.
                             </p>
                         </div>
                     </div>
 
-                    {/* KPI RESUMEN VITAL (Stitch Obsidian Tokens) */}
-                    <div className="flex items-center gap-3 flex-wrap shrink-0">
-                        <div className="flex flex-col items-center px-4 py-3 rounded-2xl bg-tertiary/15 border border-tertiary/30 shadow-sm">
-                            <span className="text-2xl font-black text-tertiary font-mono">{signatureData.ok.length}</span>
-                            <span className="text-[8.5px] font-bold text-tertiary uppercase tracking-wider mt-0.5">Válidas / Activas</span>
-                        </div>
-                        <div className="flex flex-col items-center px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-500/30 shadow-sm">
-                            <span className="text-2xl font-black text-amber-400 font-mono">{signatureData.expiringSoon.length}</span>
-                            <span className="text-[8.5px] font-bold text-amber-300 uppercase tracking-wider mt-0.5">Por Vencer (≤30d)</span>
-                        </div>
-                        <div className="flex flex-col items-center px-4 py-3 rounded-2xl bg-purple-500/15 border border-purple-500/30 shadow-sm">
-                            <span className="text-2xl font-black text-purple-300 font-mono">{backupSignatures.length}</span>
-                            <span className="text-[8.5px] font-bold text-purple-300 uppercase tracking-wider mt-0.5">Bóveda Respaldos</span>
-                        </div>
-                        <div className="flex flex-col items-center px-4 py-3 rounded-2xl bg-primary/15 border border-primary/30 shadow-sm">
-                            <div className="flex items-center gap-1 text-primary font-black text-xl">
-                                <Cloud size={16} />
-                                <span>Cloud R2</span>
-                            </div>
-                            <span className="text-[8.5px] font-bold text-primary uppercase tracking-wider mt-0.5">Cloudflare Synced</span>
-                        </div>
-
-                        {/* Botón de Subida Masiva */}
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
                             onClick={() => setIsBulkModalOpen(true)}
-                            className="px-5 py-3 rounded-2xl bg-gradient-to-r from-tertiary to-tertiary hover:from-tertiary hover:to-tertiary text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-tertiary/25 active:scale-95 flex items-center gap-2 border border-foreground/10 cursor-pointer"
+                            className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-tertiary to-emerald-500 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-lg shadow-tertiary/25 transition-all hover:brightness-110 active:scale-95"
                         >
-                            <UploadCloud size={16} />
-                            <span>📥 Subidor Masivo (.p12)</span>
+                            <UploadCloud size={16} /> Subir firmas
+                        </button>
+                        <button
+                            onClick={handleRevisarAvisos}
+                            disabled={revisandoAvisos}
+                            className="relative flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-amber-700 transition-all hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+                            title="Envía/encola los avisos automáticos de renovación configurados en cada ficha"
+                        >
+                            {revisandoAvisos ? <RefreshCw size={15} className="animate-spin" /> : <BellRing size={15} />}
+                            Revisar avisos
+                            {avisosPendientes > 0 && (
+                                <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white">
+                                    {avisosPendientes}
+                                </span>
+                            )}
+                        </button>
+                        <button
+                            onClick={handleReporteCartera}
+                            className="flex items-center gap-2 rounded-2xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-primary transition-all hover:bg-primary/20"
+                            title="Genera un reporte de la cartera de firmas"
+                        >
+                            <FileText size={15} /> Reporte
                         </button>
                     </div>
                 </div>
             </div>
 
+            {/* ── TARJETAS DE RESUMEN (una mirada) ── */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
+                <ResumenCard label="Válidas" valor={signatureData.ok.length} color="emerald" onClick={() => { setTab('vigentes'); setRoleFilter('todos'); }} />
+                <ResumenCard label="Por vencer ≤30d" valor={signatureData.expiringSoon.length} color="amber" onClick={() => { setTab('vigentes'); setRoleFilter('todos'); setSortMode('vigencia'); }} />
+                <ResumenCard label="Caducadas" valor={signatureData.expired.length} color="rose" onClick={() => { setTab('sin-firma'); setSinFirmaModo('vencidas'); }} />
+                <ResumenCard label="Clientes nuestros" valor={signatureData.conRuc.length} color="teal" onClick={() => { setTab('con-ruc'); setRoleFilter('todos'); }} />
+                <ResumenCard label="Externas" valor={backupSignatures.length} color="purple" onClick={() => setTab('respaldos-externos')} />
+                <ResumenCard label="Sin firma" valor={signatureData.withoutSignature.filter(c => (c.requiresDeclarations !== false && c.clientType !== 'solo_plan')).length} color="slate" onClick={() => { setTab('sin-firma'); setSinFirmaModo('sin'); }} />
+                <ResumenCard label="Avisos listos" valor={avisosPendientes} color="sky" onClick={handleRevisarAvisos} />
+            </div>
+
+            {/* 18-dic: Filtro por rol + orden por vigencia */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-foreground/10 bg-surface-low px-4 py-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant">Ver:</span>
+                    {([
+                        { id: 'todos' as RoleFilter, label: 'Todos' },
+                        { id: 'clientes' as RoleFilter, label: 'Clientes nuestros' },
+                        { id: 'externos' as RoleFilter, label: 'Externas' },
+                    ]).map(opt => (
+                        <button
+                            key={opt.id}
+                            onClick={() => setRoleFilter(opt.id)}
+                            className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                                roleFilter === opt.id
+                                    ? 'bg-foreground/15 text-on-surface border-foreground/20'
+                                    : 'text-on-surface-variant border-foreground/10 hover:text-on-surface'
+                            }`}
+                        >
+                            {opt.label}
+                        </button>
+                    ))}
+                </div>
+                <div className="flex items-center gap-2">
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant flex items-center gap-1">
+                        <ArrowUpDown size={12} /> Ordenar:
+                    </span>
+                    <button
+                        onClick={() => setSortMode('vigencia')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            sortMode === 'vigencia'
+                                ? 'bg-tertiary/15 text-tertiary border-tertiary/30'
+                                : 'text-on-surface-variant border-foreground/10 hover:text-on-surface'
+                        }`}
+                    >
+                        Por vigencia (urge)
+                    </button>
+                    <button
+                        onClick={() => setSortMode('nombre')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            sortMode === 'nombre'
+                                ? 'bg-tertiary/15 text-tertiary border-tertiary/30'
+                                : 'text-on-surface-variant border-foreground/10 hover:text-on-surface'
+                        }`}
+                    >
+                        Por nombre (A-Z)
+                    </button>
+                </div>
+            </div>
+
             {/* ── BARRA DE BÚSQUEDA, PESTAÑAS Y SWITCHER DE VISTA (Stitch Obsidian Luxury) ── */}
-            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+            <div className="sticky top-0 z-30 -mx-1 rounded-2xl border border-foreground/10 bg-surface/90 px-3 py-3 backdrop-blur-xl flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">
                     {/* Pestañas de Estado */}
                     <div className="flex items-center gap-1.5 bg-surface-lowest p-1.5 rounded-2xl border border-foreground/10 w-fit">
@@ -374,7 +627,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             }`}
                         >
                             <Laptop size={14} className={tab === 'con-ruc' ? 'text-tertiary' : ''} />
-                            <span>Con RUC (Para Facturar)</span>
+                            <span>Clientes nuestros</span>
                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${tab === 'con-ruc' ? 'bg-tertiary text-white' : 'bg-foreground/10 text-on-surface-variant'}`}>
                                 {signatureData.conRuc.length}
                             </span>
@@ -383,12 +636,12 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             onClick={() => setTab('solo-firma')}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'solo-firma'
-                                    ? 'bg-amber-500/20 text-amber-300 shadow-lg border border-amber-500/30'
+                                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 shadow-lg border border-amber-500/30'
                                     : 'text-on-surface-variant hover:text-on-surface'
                             }`}
                         >
                             <Shield size={14} />
-                            <span>Solo Firma / 10-30d</span>
+                            <span>Externas / Solo Firma</span>
                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${tab === 'solo-firma' ? 'bg-amber-500 text-white' : 'bg-foreground/10 text-on-surface-variant'}`}>
                                 {signatureData.soloFirma.length}
                             </span>
@@ -397,7 +650,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             onClick={() => setTab('sin-firma')}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'sin-firma'
-                                    ? 'bg-rose-500/20 text-rose-300 shadow-lg border border-rose-500/30'
+                                    ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 shadow-lg border border-rose-500/30'
                                     : 'text-on-surface-variant hover:text-on-surface'
                             }`}
                         >
@@ -413,13 +666,13 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             onClick={() => setTab('respaldos-externos')}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'respaldos-externos'
-                                    ? 'bg-purple-500/20 text-purple-200 shadow-lg border border-purple-500/30'
+                                    ? 'bg-purple-500/20 text-purple-600 dark:text-purple-200 shadow-lg border border-purple-500/30'
                                     : 'text-on-surface-variant hover:text-on-surface'
                             }`}
                         >
                             <Archive size={14} />
                             <span>Respaldos & Ventas</span>
-                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${tab === 'respaldos-externos' ? 'bg-purple-500 text-white' : 'bg-purple-500/20 text-purple-300'}`}>
+                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${tab === 'respaldos-externos' ? 'bg-purple-500 text-white' : 'bg-purple-500/20 text-purple-600 dark:text-purple-300'}`}>
                                 {filteredBackupSignatures.length}
                             </span>
                         </button>
@@ -495,9 +748,9 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                     {(signatureData.expired.length > 0 || signatureData.expiringSoon.length > 0) && (
                         <div className="flex items-center gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 shadow-lg">
                             <AlertTriangle size={18} className="text-amber-400 shrink-0" />
-                            <p className="text-xs text-amber-200 font-medium font-sans">
+                            <p className="text-xs text-amber-800 dark:text-amber-200 font-medium font-sans">
                                 {signatureData.expired.length > 0 && <strong className="text-rose-400">{signatureData.expired.length} firma(s) caducada(s). </strong>}
-                                {signatureData.expiringSoon.length > 0 && <strong className="text-amber-300">{signatureData.expiringSoon.length} firma(s) vencen en ≤30 días. </strong>}
+                                {signatureData.expiringSoon.length > 0 && <strong className="text-amber-700 dark:text-amber-300">{signatureData.expiringSoon.length} firma(s) vencen en ≤30 días. </strong>}
                                 Haz clic en WhatsApp para notificar la renovación al cliente.
                             </p>
                         </div>
@@ -509,6 +762,14 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                 <KeyRound size={32} className="text-on-surface-variant" />
                             </div>
                             <p className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">No se encontraron firmas para esta búsqueda.</p>
+                            {(searchTerm.trim() || selectedProvider !== 'all') && (
+                                <button
+                                    onClick={() => { setSearchTerm(''); setSelectedProvider('all'); }}
+                                    className="px-4 py-2 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary text-[11px] font-bold uppercase border border-tertiary/30 cursor-pointer"
+                                >
+                                    Limpiar filtros y ver todas
+                                </button>
+                            )}
                         </div>
                     ) : (
                         viewMode === 'lineal' ? (
@@ -528,14 +789,43 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-foreground/5 text-xs">
-                                            {signatureData.withSignature.map((client, idx) => {
+                                            {/* 18-dic: en orden «Por vigencia (urge)» se agrupa por caducidad.
+                                                La cabecera se intercala antes de la primera fila de cada grupo. */}
+                                            {signatureData.withSignature.flatMap((client, idx) => {
                                                 const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
                                                 const isExpired = daysLeft !== null && daysLeft < 0;
                                                 const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
                                                 const pwdVisible = visiblePasswords[client.id];
                                                 const isCopied = copiedId === client.id;
+                                                const esCliente = rolDeFirma(client, true) === 'cliente';
+                                                const grupoKey = isExpired ? 'caducadas' : isExpiringSoon ? 'vencen' : 'vigentes';
+                                                const grupoPrevioKey = idx > 0
+                                                    ? (() => {
+                                                        const prev = signatureData.withSignature[idx - 1].signatureExpirationDate;
+                                                        const pd = signatureData.getDaysLeft(prev);
+                                                        return pd !== null && pd < 0 ? 'caducadas' : (pd !== null && pd >= 0 && pd <= 30 ? 'vencen' : 'vigentes');
+                                                    })()
+                                                    : null;
 
-                                                return (
+                                                const out: React.ReactNode[] = [];
+                                                if (sortMode === 'vigencia' && grupoKey !== grupoPrevioKey) {
+                                                    out.push(
+                                                        <tr key={`grupo-${grupoKey}`}>
+                                                            <td colSpan={7} className={`py-2 px-5 text-[9.5px] font-black uppercase tracking-widest ${
+                                                                grupoKey === 'caducadas'
+                                                                    ? 'text-rose-600 dark:text-rose-400 bg-rose-500/5'
+                                                                    : grupoKey === 'vencen'
+                                                                    ? 'text-amber-700 dark:text-amber-400 bg-amber-500/5'
+                                                                    : 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/5'
+                                                            }`}>
+                                                                {grupoKey === 'caducadas' ? 'Caducadas' : grupoKey === 'vencen' ? 'Vencen en ≤30 días' : 'Vigentes'}
+                                                                {' · '}{signatureData.gruposVigencia.find(g => g.key === grupoKey)?.items.length ?? 0} firma(s)
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                }
+
+                                                out.push(
                                                     <tr key={client.id} className="hover:bg-foreground/5 transition-colors group">
                                                         <td className="py-4 px-5 text-center font-bold text-on-surface-variant">{idx + 1}</td>
                                                         <td className="py-4 px-5">
@@ -547,6 +837,15 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                             </button>
                                                             <div className="flex items-center gap-2 mt-0.5">
                                                                 <span className="text-[10px] text-on-surface-variant font-bold font-mono">{client.ruc}</span>
+                                                                {/* 18-dic: etiqueta de rol para no confundir cliente nuestro con externo */}
+                                                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
+                                                                    esCliente
+                                                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                                                                        : 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                                                }`} title={esCliente ? 'Cliente al que le declaras' : 'Firma externa (no le declaras)'}>
+                                                                    {esCliente ? <ShieldCheck size={9} /> : <Archive size={9} />}
+                                                                    {esCliente ? 'Cliente nuestro' : 'Externa'}
+                                                                </span>
                                                                 {client.facturadorConfig && (
                                                                     <button
                                                                         onClick={(e) => {
@@ -559,7 +858,32 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                                         <ShoppingBag size={9} /> Facturador
                                                                     </button>
                                                                 )}
+                                                                {(() => {
+                                                                    const f = fichaDe(client.ruc);
+                                                                    if (!f?.origen_firma || f.origen_firma === 'desconocido') return null;
+                                                                    return (
+                                                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
+                                                                            f.origen_firma === 'nosotros'
+                                                                                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                                                                                : 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                                                        }`} title="Origen de la firma">
+                                                                            {etiquetaOrigen(f.origen_firma)}
+                                                                        </span>
+                                                                    );
+                                                                })()}
                                                             </div>
+                                                            {/* 18-dic: checklist de requisitos */}
+                                                            <button
+                                                                onClick={() => setRequisitosDe({
+                                                                    clave: client.ruc || client.id,
+                                                                    nombre: client.name,
+                                                                    ruc: client.ruc,
+                                                                    esClienteNuestro: esCliente,
+                                                                })}
+                                                                className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold text-primary hover:underline cursor-pointer"
+                                                            >
+                                                                <CheckCircle2 size={10} /> Requisitos
+                                                            </button>
                                                         </td>
                                                         <td className="py-4 px-5 text-on-surface-variant">
                                                             <span className="truncate max-w-[200px] block" title={client.signatureProvider || 'SRI Standard'}>
@@ -596,11 +920,11 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                         </td>
                                                         <td className="py-4 px-5 text-center">
                                                             {isExpired ? (
-                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/40">
                                                                     Caducada ({Math.abs(daysLeft!)}d)
                                                                 </span>
                                                             ) : isExpiringSoon ? (
-                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                                                <span className="px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40">
                                                                     Vence en {daysLeft}d
                                                                 </span>
                                                             ) : (
@@ -636,9 +960,41 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                             >
                                                                 <ExternalLink size={12} /> Bóveda
                                                             </button>
+                                                            <button
+                                                                onClick={() => setFichaEditando({ clave: `ruc:${client.ruc}`, nombre: client.name, ruc: client.ruc, esClienteNuestro: esCliente, caducidad: client.signatureExpirationDate })}
+                                                                className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-[10px] font-bold uppercase transition-all inline-flex items-center gap-1 border border-primary/30 cursor-pointer"
+                                                                title="Ficha: origen, contador, contacto, alertas y bitácora"
+                                                            >
+                                                                <History size={12} /> Ficha
+                                                            </button>
+                                                            <button
+                                                                onClick={() => {
+                                                                    const f: FirmaFichaLocal = fichaDe(client.ruc) || { clave: 'ruc:' + client.ruc };
+                                                                    setExpedienteDatos({
+                                                                        titular: client.name,
+                                                                        ruc: client.ruc,
+                                                                        emisor: client.signatureProvider,
+                                                                        caducidad: formatExpiry(client.signatureExpirationDate),
+                                                                        clave: client.electronicSignaturePassword,
+                                                                        origenFirma: etiquetaOrigen(f.origen_firma),
+                                                                        origenNota: f.origen_nota,
+                                                                        contadorNombre: f.contador_nombre,
+                                                                        telefono: f.contacto_tel || (typeof client.phones?.[0] === 'string' ? (client.phones?.[0] as string) : (client.phones?.[0] as any)?.number),
+                                                                        email: f.contacto_email || client.email,
+                                                                        requisitos: f.requisitos,
+                                                                        bitacora: f.bitacora,
+                                                                        generadoEl: new Date().toISOString(),
+                                                                    });
+                                                                }}
+                                                                className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-[10px] font-bold uppercase transition-all inline-flex items-center gap-1 border border-primary/30 cursor-pointer"
+                                                                title="Abrir el expediente imprimible"
+                                                            >
+                                                                <FileText size={12} /> Expediente
+                                                            </button>
                                                         </td>
                                                     </tr>
                                                 );
+                                                return out;
                                             })}
                                         </tbody>
                                     </table>
@@ -667,9 +1023,9 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                 <div className="flex items-center justify-between gap-2">
                                                     <span className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant">Verificación .p12</span>
                                                     {isExpired ? (
-                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-500/20 text-rose-300 border border-rose-500/40">Caducada</span>
+                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/40">Caducada</span>
                                                     ) : isExpiringSoon ? (
-                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">Vence en {daysLeft}d</span>
+                                                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40">Vence en {daysLeft}d</span>
                                                     ) : (
                                                         <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase bg-tertiary/20 text-tertiary border border-tertiary/40">Válida / Activa</span>
                                                     )}
@@ -679,6 +1035,13 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                     <h3 className="text-base font-black text-on-surface uppercase tracking-tight font-display line-clamp-1">{client.name}</h3>
                                                     <div className="flex items-center gap-2 mt-0.5">
                                                         <span className="text-xs font-mono font-bold text-on-surface-variant">{client.ruc}</span>
+                                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
+                                                            rolDeFirma(client, true) === 'cliente'
+                                                                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                                                                : 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                                        }`}>
+                                                            {rolDeFirma(client, true) === 'cliente' ? 'Cliente nuestro' : 'Externa'}
+                                                        </span>
                                                         {client.facturadorConfig && (
                                                             <button
                                                                 onClick={(e) => {
@@ -722,6 +1085,18 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                 >
                                                     Ir a Bóveda
                                                 </button>
+                                                <button
+                                                    onClick={() => setRequisitosDe({
+                                                        clave: client.ruc || client.id,
+                                                        nombre: client.name,
+                                                        ruc: client.ruc,
+                                                        esClienteNuestro: rolDeFirma(client, true) === 'cliente',
+                                                    })}
+                                                    className="py-2 px-3 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold uppercase transition-all border border-primary/30 flex items-center justify-center gap-1 cursor-pointer"
+                                                    title="Checklist de requisitos para facturar"
+                                                >
+                                                    <CheckCircle2 size={13} />
+                                                </button>
                                             </div>
                                         </div>
                                     );
@@ -732,29 +1107,121 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                 </div>
             )}
 
-            {/* ── TAB 2: CLIENTES SIN FIRMA REGISTRADA (Stitch Obsidian Luxury) ── */}
+            {/* ── TAB 2: CLIENTES SIN FIRMA ACTIVA (18-dic: declarantes, con su origen) ── */}
             {tab === 'sin-firma' && (
                 <div className="glass-card-premium rounded-[2.5rem] p-6 md:p-8 space-y-6">
-                    <p className="text-xs text-on-surface-variant font-sans">
-                        Mostrando <strong className="text-on-surface">{signatureData.withoutSignature.length}</strong> clientes activos sin archivo de Firma Electrónica (.p12) registrado en su bóveda.
-                    </p>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {signatureData.withoutSignature.map((client) => (
-                            <div key={client.id} className="p-4 rounded-2xl bg-surface-lowest border border-foreground/10 hover:border-foreground/20 transition-all flex items-center justify-between gap-3 shadow-md">
-                                <div>
-                                    <p className="text-xs font-bold text-on-surface uppercase tracking-tight font-display">{client.name}</p>
-                                    <p className="text-[10px] font-mono text-on-surface-variant">{client.ruc}</p>
-                                </div>
-                                <button
-                                    onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
-                                    className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary border border-tertiary/30 text-[10px] font-bold uppercase transition-all cursor-pointer"
-                                >
-                                    Cargar Firma
-                                </button>
-                            </div>
-                        ))}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 className="text-base font-black text-on-surface font-display">Clientes que declaras — control de firma</h3>
+                            <p className="text-xs text-on-surface-variant font-sans mt-0.5">
+                                Quiénes <strong className="text-on-surface">no tienen firma activa</strong>, la tienen <strong className="text-on-surface">vencida</strong> o <strong className="text-on-surface">no la tramitamos nosotros</strong>.
+                                Aquí se marca de dónde salió cada firma.
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 bg-surface-lowest p-1.5 rounded-2xl border border-foreground/10 w-fit">
+                            <button
+                                onClick={() => setSinFirmaModo('sin')}
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                                    sinFirmaModo === 'sin' ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/30' : 'text-on-surface-variant hover:text-on-surface'
+                                }`}
+                            >
+                                Sin firma ({signatureData.withoutSignature.filter(c => (c.requiresDeclarations !== false && c.clientType !== 'solo_plan')).length})
+                            </button>
+                            <button
+                                onClick={() => setSinFirmaModo('vencidas')}
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                                    sinFirmaModo === 'vencidas' ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30' : 'text-on-surface-variant hover:text-on-surface'
+                                }`}
+                            >
+                                Vencidas / sin copia ({signatureData.expired.filter(c => (c.requiresDeclarations !== false && c.clientType !== 'solo_plan')).length})
+                            </button>
+                        </div>
                     </div>
+
+                    {(() => {
+                        const declarantes = signatureData.withoutSignature.filter(c => (c.requiresDeclarations !== false && c.clientType !== 'solo_plan'));
+                        const vencidas = signatureData.expired.filter(c => (c.requiresDeclarations !== false && c.clientType !== 'solo_plan'));
+                        const lista = (sinFirmaModo === 'sin' ? declarantes : vencidas).sort((a, b) => a.name.localeCompare(b.name));
+
+                        if (lista.length === 0) {
+                            return (
+                                <div className="rounded-2xl border border-dashed border-foreground/15 px-6 py-10 text-center text-xs text-on-surface-variant">
+                                    {sinFirmaModo === 'sin'
+                                        ? 'Todos tus clientes declarantes tienen una firma registrada. 👌'
+                                        : 'No hay firmas vencidas de clientes declarantes.'}
+                                </div>
+                            );
+                        }
+
+                        return (
+                            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                                {lista.map((client) => {
+                                    const ficha = fichaDe(client.ruc);
+                                    const dias = diasHastaVencer(client.signatureExpirationDate);
+                                    const vencida = sinFirmaModo === 'vencidas' && dias !== null && dias < 0;
+                                    const origen = ficha?.origen_firma || 'desconocido';
+                                    return (
+                                        <div key={client.id} className={`p-4 rounded-2xl border transition-all flex flex-col gap-3 shadow-md ${
+                                            vencida ? 'bg-amber-500/10 border-amber-500/30' : 'bg-surface-lowest border-foreground/10 hover:border-foreground/20'
+                                        }`}>
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-bold text-on-surface uppercase tracking-tight font-display truncate">{client.name}</p>
+                                                    <p className="text-[10px] font-mono text-on-surface-variant">{client.ruc}</p>
+                                                </div>
+                                                <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
+                                                    origen === 'nosotros'
+                                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                                                        : origen === 'propia' || origen === 'otro'
+                                                        ? 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                                        : 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                                                }`} title="Origen de la firma">
+                                                    {etiquetaOrigen(origen)}
+                                                </span>
+                                            </div>
+                                            {vencida && (
+                                                <p className="text-[10px] text-amber-700 dark:text-amber-300 font-mono">
+                                                    Caducada {dias !== null ? `hace ${Math.abs(dias)}d` : ''} · {formatExpiry(client.signatureExpirationDate)}
+                                                </p>
+                                            )}
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <button
+                                                    onClick={() => navigate('clients', { clientIdToView: client.id, initialTab: 'vault' })}
+                                                    className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary border border-tertiary/30 text-[10px] font-bold uppercase transition-all cursor-pointer"
+                                                >
+                                                    Cargar firma
+                                                </button>
+                                                {vencida && (
+                                                    <button
+                                                        onClick={() => {
+                                                            const pObj = client.phones?.[0];
+                                                            const phone = typeof pObj === 'object' ? (pObj as any).number || '' : (pObj || '');
+                                                            setWhatsAppPrompt({ clientName: client.name, phone, message: mensajeRenovacion(client.name, formatExpiry(client.signatureExpirationDate)) });
+                                                        }}
+                                                        className="px-3 py-1.5 rounded-xl bg-tertiary/15 hover:bg-tertiary/25 text-tertiary border border-tertiary/30 text-[10px] font-bold uppercase transition-all cursor-pointer"
+                                                    >
+                                                        Avisar
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={() => setFichaEditando({
+                                                        clave: `ruc:${client.ruc}`,
+                                                        nombre: client.name,
+                                                        ruc: client.ruc,
+                                                        esClienteNuestro: true,
+                                                        caducidad: client.signatureExpirationDate,
+                                                    })}
+                                                    className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 text-[10px] font-bold uppercase transition-all cursor-pointer"
+                                                >
+                                                    Origen / Ficha
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        );
+                    })()}
                 </div>
             )}
 
@@ -763,7 +1230,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                 <div className="space-y-6">
                     <div className="p-5 rounded-[2.5rem] bg-purple-500/10 border border-purple-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                         <div>
-                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/30">
                                 Bóveda General de Clientes Esporádicos y Ventas Externas
                             </span>
                             <h3 className="text-base font-black text-on-surface mt-1 font-display">Firmas de Sistemas, Facturadores y Ventas Ocasionales</h3>
@@ -782,7 +1249,21 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             <p className="text-xs text-on-surface-variant max-w-sm font-sans">Al usar el Subidor Masivo, puedes seleccionar "Bóveda de Respaldos" para guardar firmas de clientes ocasionales.</p>
                         </div>
                     ) : (
-                        <div className="glass-card-premium rounded-[2.5rem] overflow-hidden">
+                        <>
+                            {/* 18-dic: externas separadas en CON RUC (factura) y SIN RUC (solo custodia) */}
+                            {([
+                                { titulo: 'Externas CON RUC (con RUC válido)', detalle: 'Pueden emitir comprobantes: sirven para facturar.', items: gruposRespaldos.conRuc, tone: 'purple' },
+                                { titulo: 'Externas SIN RUC (solo custodia)', detalle: 'Sin RUC válido: se guardan en bóveda, no facturan hasta completarlo.', items: gruposRespaldos.sinRuc, tone: 'sky' },
+                            ]).filter(g => g.items.length > 0).map(grupo => (
+                        <div key={grupo.titulo} className="glass-card-premium rounded-[2.5rem] overflow-hidden">
+                            <div className="px-5 pt-4 pb-2 flex items-center gap-2">
+                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-widest border ${
+                                    grupo.tone === 'purple'
+                                        ? 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                        : 'bg-sky-500/15 border-sky-500/30 text-sky-600 dark:text-sky-300'
+                                }`}>{grupo.titulo}</span>
+                                <span className="text-[10px] text-on-surface-variant">{grupo.detalle} ({grupo.items.length})</span>
+                            </div>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-left border-collapse">
                                     <thead>
@@ -796,9 +1277,12 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-foreground/5 text-xs">
-                                        {filteredBackupSignatures.map((item, idx) => {
+                                        {grupo.items.map((item, idx) => {
                                             const pwdVisible = visiblePasswords[item.id];
                                             const isCopied = copiedId === item.id;
+                                            const dias = diasParaVencer(item.expirationDate);
+                                            const vencida = dias !== null && dias < 0;
+                                            const porVencer = dias !== null && dias >= 0 && dias <= 30;
 
                                             return (
                                                 <tr key={item.id} className="hover:bg-foreground/5 transition-colors">
@@ -807,16 +1291,59 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                         <span className="font-bold text-on-surface uppercase tracking-tight block text-sm font-display">{item.titular}</span>
                                                         <span className="text-[10px] text-on-surface-variant font-bold block">{item.ruc || 'Sin RUC registrado'}</span>
                                                         <span className="text-[9px] text-on-surface-variant block font-mono">{item.fileName}</span>
+                                                        {(() => {
+                                                            const ficha = fichaDe(item.ruc, item.id);
+                                                            const origen = ficha?.origen_firma || 'desconocido';
+                                                            return (
+                                                                <span
+                                                                    className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${
+                                                                        origen === 'nosotros'
+                                                                            ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                                                                            : origen === 'propia' || origen === 'otro'
+                                                                            ? 'bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300'
+                                                                            : 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                                                                    }`}
+                                                                >
+                                                                    {etiquetaOrigen(origen)}
+                                                                    {ficha?.contador_nombre ? ` · ${ficha.contador_nombre}` : ''}
+                                                                </span>
+                                                            );
+                                                        })()}
+                                                        <div className="mt-1 flex items-center gap-2 flex-wrap">
+                                                            <button
+                                                                onClick={() => setRequisitosDe({
+                                                                    clave: item.ruc || item.id,
+                                                                    nombre: item.titular,
+                                                                    ruc: item.ruc,
+                                                                    esClienteNuestro: false,
+                                                                })}
+                                                                className="inline-flex items-center gap-1 text-[9.5px] font-bold text-primary hover:underline cursor-pointer"
+                                                            >
+                                                                <CheckCircle2 size={10} /> Requisitos
+                                                            </button>
+                                                            <button
+                                                                onClick={() => setFichaEditando({
+                                                                    clave: `bk:${item.id}`,
+                                                                    nombre: item.titular,
+                                                                    ruc: item.ruc,
+                                                                    esClienteNuestro: false,
+                                                                    caducidad: item.expirationDate,
+                                                                })}
+                                                                className="inline-flex items-center gap-1 text-[9.5px] font-bold text-primary hover:underline cursor-pointer"
+                                                            >
+                                                                <History size={10} /> Ficha / bitácora
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                     <td className="py-4 px-5">
-                                                        <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold uppercase bg-purple-500/20 text-purple-300 border border-purple-500/30 inline-flex items-center gap-1">
+                                                        <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold uppercase bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/30 inline-flex items-center gap-1">
                                                             <Shield size={12} /> {item.category || 'Venta Esporádica'}
                                                         </span>
                                                     </td>
                                                     <td className="py-4 px-5">
                                                         {item.password ? (
                                                             <div className="inline-flex items-center gap-1.5 bg-surface-lowest px-2.5 py-1 rounded-xl border border-foreground/10">
-                                                                <span className="font-bold text-purple-300 min-w-[70px]">
+                                                                <span className="font-bold text-purple-600 dark:text-purple-300 min-w-[70px]">
                                                                     {pwdVisible ? item.password : '••••••••'}
                                                                 </span>
                                                                 <button
@@ -838,14 +1365,21 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                             <span className="text-on-surface-variant italic text-[11px]">Sin clave</span>
                                                         )}
                                                     </td>
-                                                    <td className="py-4 px-5 font-bold text-on-surface">
-                                                        {formatExpiry(item.expirationDate)}
+                                                    <td className="py-4 px-5">
+                                                        <span className={`font-bold ${vencida ? 'text-rose-600 dark:text-rose-400' : porVencer ? 'text-amber-600 dark:text-amber-300' : 'text-on-surface'}`}>
+                                                            {formatExpiry(item.expirationDate)}
+                                                        </span>
+                                                        {dias !== null && (
+                                                            <span className="block text-[9px] text-on-surface-variant">
+                                                                {vencida ? `Caducó hace ${Math.abs(dias)}d` : `Vence en ${dias}d`}
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     <td className="py-4 px-5 text-right space-x-2">
                                                         {(item.fileContent || (item as any).signatureFile) && (
                                                             <button
                                                                 onClick={() => downloadStoredFile((item as any).signatureFile || { name: item.fileName || `${item.titular}_firma.p12`, content: item.fileContent, type: 'p12' })}
-                                                                className="px-3 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[10px] font-bold uppercase transition-all border border-purple-500/40 inline-flex items-center gap-1 shadow-sm cursor-pointer"
+                                                                className="px-3 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-600 dark:text-purple-300 text-[10px] font-bold uppercase transition-all border border-purple-500/40 inline-flex items-center gap-1 shadow-sm cursor-pointer"
                                                                 title="Descargar archivo Firma Electrónica (.p12)"
                                                             >
                                                                 <UploadCloud size={12} className="rotate-180" /> Descargar .p12
@@ -857,6 +1391,30 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                             title="Incorporar firma al sistema (Facturador, Catálogo o Declaraciones)"
                                                         >
                                                             <UserPlus size={12} /> Incorporar Firma
+                                                        </button>
+                                                        <button
+                                                            onClick={() => {
+                                                                const f: FirmaFichaLocal = fichaDe(item.ruc, item.id) || { clave: 'bk:' + item.id };
+                                                                setExpedienteDatos({
+                                                                    titular: item.titular,
+                                                                    ruc: item.ruc,
+                                                                    emisor: item.provider,
+                                                                    caducidad: formatExpiry(item.expirationDate),
+                                                                    clave: item.password,
+                                                                    origenFirma: etiquetaOrigen(f.origen_firma),
+                                                                    origenNota: f.origen_nota,
+                                                                    contadorNombre: f.contador_nombre,
+                                                                    telefono: f.contacto_tel,
+                                                                    email: f.contacto_email,
+                                                                    requisitos: f.requisitos,
+                                                                    bitacora: f.bitacora,
+                                                                    generadoEl: new Date().toISOString(),
+                                                                });
+                                                            }}
+                                                            className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-[10px] font-bold uppercase transition-all border border-primary/30 inline-flex items-center gap-1 cursor-pointer"
+                                                            title="Abrir el expediente imprimible"
+                                                        >
+                                                            <FileText size={12} /> Expediente
                                                         </button>
                                                         <button
                                                             onClick={() => handleDeleteBackupItem(item.id)}
@@ -873,6 +1431,8 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                 </table>
                             </div>
                         </div>
+                            ))}
+                        </>
                     )}
                 </div>
             )}
@@ -1030,6 +1590,104 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                         </div>
                     </div>
                 </Modal>
+            )}
+
+            {/* ── 18-dic: checklist de requisitos (solo si se abrió) ── */}
+            {requisitosDe && (
+                <FirmaRequisitosCard
+                    clave={requisitosDe.clave}
+                    nombre={requisitosDe.nombre}
+                    ruc={requisitosDe.ruc}
+                    esClienteNuestro={requisitosDe.esClienteNuestro}
+                    onClose={() => setRequisitosDe(null)}
+                />
+            )}
+
+            {/* ── 18-dic: ficha extendida (origen, contador, contacto, alertas, bitácora) ── */}
+            {fichaEditando && (
+                <FirmaFichaModal
+                    clave={fichaEditando.clave}
+                    nombre={fichaEditando.nombre}
+                    ruc={fichaEditando.ruc}
+                    esClienteNuestro={fichaEditando.esClienteNuestro}
+                    caducidad={fichaEditando.caducidad}
+                    ficha={fichas[fichaEditando.clave]}
+                    onGuardar={async (parche, evento) => {
+                        const clar = fichaEditando.clave;
+                        const actual = fichas[clar] || { clave: clar };
+                        const nueva = { ...actual, ...parche, clave: clar } as FirmaFichaLocal;
+                        if (evento) {
+                            nueva.bitacora = [...(actual.bitacora || []), { cuando: new Date().toISOString(), tipo: evento.tipo, nota: evento.nota }];
+                        }
+                        setFichas(prev => ({ ...prev, [clar]: nueva }));
+                        const res = await guardarFicha(nueva as any);
+                        toast.success(res.enNube
+                            ? 'Ficha guardada en la nube.'
+                            : 'Ficha guardada localmente; se subirá a la nube cuando haya conexión.');
+                    }}
+                    onVerExpediente={() => {
+                        const clar = fichaEditando.clave;
+                        const f = fichas[clar] || {};
+                        const telefonoCliente = clients.find(c => c.ruc === fichaEditando.ruc)?.phones?.[0];
+                        setExpedienteDatos({
+                            titular: fichaEditando.nombre,
+                            ruc: fichaEditando.ruc,
+                            caducidad: formatExpiry(fichaEditando.caducidad),
+                            emisor: f.emisor,
+                            clave: fichaEditando.esClienteNuestro
+                                ? clients.find(c => c.ruc === fichaEditando.ruc)?.electronicSignaturePassword
+                                : undefined,
+                            origenFirma: etiquetaOrigen(f.origen_firma),
+                            origenNota: f.origen_nota,
+                            contadorNombre: f.contador_nombre,
+                            telefono: f.contacto_tel || (typeof telefonoCliente === 'string' ? telefonoCliente : (telefonoCliente as any)?.number),
+                            email: clients.find(c => c.ruc === fichaEditando.ruc)?.email,
+                            requisitos: f.requisitos,
+                            bitacora: f.bitacora,
+                            generadoEl: new Date().toISOString(),
+                        });
+                    }}
+                    onCerrar={() => setFichaEditando(null)}
+                />
+            )}
+
+            {/* ── 18-dic: expediente imprimible ── */}
+            <FirmaExpedienteModal datos={expedienteDatos} onClose={() => setExpedienteDatos(null)} />
+
+            {/* ── 18-dic: reporte de cartera (texto/markdown, sin Excel) ── */}
+            {reporteVisible && (
+                <div className="fixed inset-0 z-[9998] flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm">
+                    <div className="w-full max-w-2xl rounded-3xl border border-foreground/10 bg-surface p-6 text-on-surface shadow-2xl">
+                        <div className="flex items-start justify-between gap-2">
+                            <div>
+                                <h3 className="text-sm font-black uppercase tracking-widest text-tertiary">Reporte de cartera de firmas</h3>
+                                <p className="text-[11px] text-on-surface-variant mt-0.5">Listo para copiar (markdown) o imprimir.</p>
+                            </div>
+                            <button type="button" onClick={() => setReporteVisible(null)} aria-label="Cerrar" className="rounded-xl border border-foreground/10 p-2 text-on-surface-variant hover:text-foreground">
+                                <X size={15} />
+                            </button>
+                        </div>
+                        <pre className="mt-3 max-h-[60vh] overflow-auto rounded-2xl border border-foreground/10 bg-surface-lowest p-4 text-[11px] leading-relaxed text-on-surface whitespace-pre-wrap font-mono">
+{reporteVisible}
+                        </pre>
+                        <div className="mt-3 flex items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => { navigator.clipboard.writeText(reporteVisible); toast.success('Reporte copiado.'); }}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-tertiary px-4 py-2 text-[11px] font-black uppercase tracking-wider text-white shadow-md"
+                            >
+                                <Check size={13} /> Copiar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { try { window.print(); } catch { /* sin print */ } }}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-foreground/10 px-4 py-2 text-[11px] font-bold text-on-surface-variant"
+                            >
+                                Imprimir
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
 
             {/* ── DOCK FLOTANTE PRO (Stitch Obsidian Luxury) ── */}

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lightbulb, Send, X, Check } from 'lucide-react';
+﻿import React, { useEffect, useState } from 'react';
+import { Lightbulb, Send, X, Check, Clock3 } from 'lucide-react';
 import { supabase } from '../../services/supabase';
 import { useToast } from '../../context/ToastContext';
 
@@ -10,6 +10,10 @@ import { useToast } from '../../context/ToastContext';
  * próxima versión sepa qué atacar primero, y un área para ubicarla. El agente
  * lo lee con `tools/buzon.mjs`, en una línea por entrada (gasto mínimo de
  * contexto).
+ *
+ * 18-dic-2026: si la nube no responde (o se envía desde un sitio con mala
+ * señal), la idea NO se pierde: se guarda en `localStorage` (`sc_suggestions_pendientes`)
+ * y se reintenta sola cuando vuelve la conexión / al abrir la web.
  */
 
 const NIVELES = [
@@ -21,7 +25,28 @@ const NIVELES = [
     { id: 'revisar', etiqueta: 'Revisar', color: 'border-violet-500/40 bg-violet-500/10 text-violet-300' },
 ] as const;
 
-const AREAS = ['general', 'boveda', 'cobranza', 'declaraciones', 'anulador', 'extension', 'facturacion'];
+const AREAS = ['general', 'firmas', 'boveda', 'cobranza', 'declaraciones', 'anulador', 'extension', 'facturacion'];
+
+const STORAGE_KEY = 'sc_suggestions_pendientes';
+
+interface Pendiente {
+    id: string;
+    level: string;
+    area: string;
+    texto: string;
+    createdAt: string;
+}
+
+const leerPendientes = (): Pendiente[] => {
+    try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        return Array.isArray(raw) ? raw : [];
+    } catch { return []; }
+};
+
+const guardarPendientes = (items: Pendiente[]) => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); } catch { /* sin cuota, sigue en memoria */ }
+};
 
 const SuggestionBox: React.FC = () => {
     const { toast } = useToast();
@@ -31,6 +56,41 @@ const SuggestionBox: React.FC = () => {
     const [texto, setTexto] = useState('');
     const [enviando, setEnviando] = useState(false);
     const [enviada, setEnviada] = useState(false);
+    const [pendientes, setPendientes] = useState<Pendiente[]>([]);
+
+    const insertarEnNube = async (p: { level: string; area: string; texto: string }) => {
+        const { error } = await supabase.from('suggestions').insert({ ...p, source: 'web' });
+        if (error) throw error;
+    };
+
+    /** Reintenta en silencio lo que quedó pendiente; lo que suba sale de la cola. */
+    const reintentarPendientes = async (avisar = false) => {
+        const cola = leerPendientes();
+        if (cola.length === 0) return;
+        const restantes: Pendiente[] = [];
+        let subidas = 0;
+        for (const p of cola) {
+            try {
+                await insertarEnNube({ level: p.level, area: p.area, texto: p.texto });
+                subidas++;
+            } catch {
+                restantes.push(p);
+            }
+        }
+        guardarPendientes(restantes);
+        setPendientes(restantes);
+        if (avisar && subidas > 0) toast.success(`${subidas} sugerencia(s) pendiente(s) ya se guardaron en la nube.`);
+    };
+
+    useEffect(() => {
+        setPendientes(leerPendientes());
+        // Al abrir la web: intentar subir lo que haya quedado en la cola.
+        void reintentarPendientes(false);
+        const onOnline = () => { void reintentarPendientes(true); };
+        window.addEventListener('online', onOnline);
+        return () => window.removeEventListener('online', onOnline);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const enviar = async () => {
         const limpio = texto.trim();
@@ -40,22 +100,28 @@ const SuggestionBox: React.FC = () => {
         }
         setEnviando(true);
         try {
-            const { error } = await supabase.from('suggestions').insert({
-                level: nivel,
-                area,
-                texto: limpio,
-                source: 'web',
-            });
-            if (error) throw error;
+            await insertarEnNube({ level: nivel, area, texto: limpio });
             setEnviada(true);
             setTexto('');
-            toast.success('Sugerencia guardada. La próxima versión la lee.');
+            toast.success('Sugerencia guardada. La próxima sesión la lee.');
             setTimeout(() => {
                 setEnviada(false);
                 setAbierto(false);
             }, 1200);
-        } catch (e: any) {
-            toast.error(`No se pudo guardar: ${e?.message || 'revisá la tabla suggestions'}`);
+        } catch {
+            // Sin nube: se guarda localmente para que no se pierda (pedido del usuario).
+            const pendiente: Pendiente = {
+                id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                level: nivel,
+                area,
+                texto: limpio,
+                createdAt: new Date().toISOString(),
+            };
+            const cola = [...leerPendientes(), pendiente];
+            guardarPendientes(cola);
+            setPendientes(cola);
+            setTexto('');
+            toast.info('Sin conexión con la nube: quedó guardada en tu navegador y se enviará sola al volver.');
         } finally {
             setEnviando(false);
         }
@@ -70,6 +136,11 @@ const SuggestionBox: React.FC = () => {
                 className="fixed bottom-24 right-4 z-[9998] flex h-11 w-11 items-center justify-center rounded-full border border-[#C9A96E]/40 bg-[#051424]/90 text-[#C9A96E] shadow-xl backdrop-blur transition-transform hover:scale-105 sm:bottom-6"
             >
                 <Lightbulb size={18} />
+                {pendientes.length > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black text-slate-900">
+                        {pendientes.length}
+                    </span>
+                )}
             </button>
 
             {abierto && (
@@ -83,6 +154,16 @@ const SuggestionBox: React.FC = () => {
                                 <X size={16} />
                             </button>
                         </div>
+
+                        {pendientes.length > 0 && (
+                            <div className="mt-2 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5 text-[10px] text-amber-200">
+                                <Clock3 size={12} className="shrink-0" />
+                                <span className="flex-1">{pendientes.length} esperando conexión (se reenvía sola).</span>
+                                <button type="button" onClick={() => void reintentarPendientes(true)} className="font-bold underline">
+                                    Reintentar
+                                </button>
+                            </div>
+                        )}
 
                         <div className="mt-3 flex flex-wrap gap-1.5">
                             {NIVELES.map((n) => (
