@@ -73,8 +73,16 @@ const describirError = (err: any): string => {
 export const SupabaseService = {
   // --- Clients ---
   
-  async getClients(): Promise<Client[]> {
-    // Intento 1: consulta ideal — todas las columnas + declaraciones.
+  async getClients(opciones?: { liviano?: boolean }): Promise<Client[]> {
+    // ⚡ 19-dic-2026 · EGRESS SUPABASE (el plan Free se pasó: 7.5/5 GB).
+    // Medido contra la base: `select=*` de `clients` pesa ~12.5 MB por carga
+    // (declaration_history 6.5 MB + vault 5 MB, llenos de PDFs en base64).
+    // La pantalla NO necesita esos blobs para pintar la lista/matriz: se piden
+    // aparte, sólo cuando el detalle de un cliente los muestra.
+    //
+    // `liviano: true` (lo que usa la carga inicial): trae los mismos campos y
+    // relaciones MENOS las dos columnas pesadas → ~200 KB en vez de 12.5 MB.
+    // Lo que queda undefined se completa con `cargarBlobsDeClientes(ids)`.
     //
     // A PROPÓSITO no se filtra por `.eq('is_deleted', false)` acá: el resto
     // del código (TaxComplianceMatrix, ClientsScreen, la Papelera) ya filtra
@@ -85,10 +93,16 @@ export const SupabaseService = {
     // llegaba a existir localmente para poder mostrarse borrado; y (2) forzaba
     // a que la única señal de "¿está borrado?" viniera de un WHERE en vez de
     // una columna, así que una lectura degradada (ver abajo) no tenía forma
-    // de pedir "todos, con o sin baja" — o filtraba mal, o no filtraba nada.
-    let { data, error } = await supabase
-      .from('clients')
-      .select('*, sri_declaraciones(*), annulments(*)');
+    // de pedir "todos, con o sin baja" — o filtraba bien, o no filtraba nada.
+    const CON_BLOBS = '*, sri_declaraciones(*), annulments(*)';
+    // En liviano también se acota el join de sri_declaraciones: se trae todo
+    // MENOS el proof_file (que en varias filas es un PDF en base64 de MB).
+    // Los datos de estado/montos/periodos sí vienen para pintar la matriz.
+    const SIN_BLOBS = 'id, ruc, name, trade_name, sri_password, phones, email, address, notes, regime, is_vip, renta_category, economic_activity, is_active, is_deleted, tax_profile, fee_structure, custom_service_fee, is_artisan, establishment_count, jurisdiction, signature_password, iess_password, signature_expiration, advance_credits, structured_notes, signature_file, ruc_pdf, ruc_certificate, has_renta_refund, renta_refund_amount, renta_refund_status, renta_refund_requested_at, renta_refund_paid, renta_refund_proof, has_elderly_devolucion_iva, elderly_devolucion_iva_status, elderly_devolucion_iva_paid, elderly_devolucion_iva_resolution_file, renta_refund_resolution_file, renta_refund_confirmation_started_at, renta_refund_confirmation_deadline, created_at, updated_at, sri_declaraciones(id, client_id, type, period, status, is_paid, paid_at, created_at, updated_at, is_notified_whatsapp, notified_whatsapp_at), annulments(*)';
+
+    // Intento 1: consulta ideal. En modo liviano, sin las dos columnas pesadas.
+    // (el tipo genérico del cliente de Supabase no parsea un select tan largo: cast a any)
+    let { data, error } = await (supabase.from('clients') as any).select(opciones?.liviano ? SIN_BLOBS : CON_BLOBS) as { data: any[] | null; error: any };
 
     // Intento 2+: el rol `anon` no tiene permiso sobre varias columnas de
     // `clients` (sri_password, notes, structured_notes, is_deleted…), así que
@@ -100,11 +114,18 @@ export const SupabaseService = {
     if (error) {
       console.warn('[SupabaseService] getClients: la consulta completa falló, se degrada la lectura:', describirError(error));
 
-      const lecturasDegradadas = [
-        'id, ruc, name, regime, tax_profile, declaration_history, updated_at, is_deleted, is_active, sri_declaraciones(*), annulments(*)',
-        'id, ruc, name, regime, tax_profile, declaration_history, updated_at, is_deleted, sri_declaraciones(*), annulments(*)',
-        'id, ruc, name, regime, tax_profile, declaration_history, updated_at, sri_declaraciones(*), annulments(*)',
-      ];
+      const DECL_LIGERO = 'sri_declaraciones(id, client_id, type, period, status, is_paid, paid_at, created_at, updated_at, is_notified_whatsapp, notified_whatsapp_at)';
+      const lecturasDegradadas = opciones?.liviano
+        ? [
+            `id, ruc, name, regime, tax_profile, structured_notes, signature_file, ruc_pdf, ruc_certificate, signature_password, iess_password, signature_expiration, advance_credits, updated_at, is_deleted, is_active, ${DECL_LIGERO}, annulments(*)`,
+            `id, ruc, name, regime, tax_profile, updated_at, is_deleted, ${DECL_LIGERO}, annulments(*)`,
+            `id, ruc, name, regime, tax_profile, updated_at, ${DECL_LIGERO}, annulments(*)`,
+          ]
+        : [
+            'id, ruc, name, regime, tax_profile, declaration_history, vault, updated_at, is_deleted, is_active, sri_declaraciones(*), annulments(*)',
+            'id, ruc, name, regime, tax_profile, declaration_history, updated_at, is_deleted, sri_declaraciones(*), annulments(*)',
+            'id, ruc, name, regime, tax_profile, declaration_history, updated_at, sri_declaraciones(*), annulments(*)',
+          ];
 
       for (const columnas of lecturasDegradadas) {
         const intento = await supabase.from('clients').select(columnas);
@@ -122,18 +143,61 @@ export const SupabaseService = {
     return (data || []).map(d => this.mapClientFromDb(d));
   },
 
+  /**
+   * ⚡ 19-dic-2026 · Trae SÓLO los blobs pesados (`declaration_history` + `vault`
+   * + `sri_declaraciones.proof_file`) de los clientes indicados, con UNA
+   * consulta por lote. Se llama cuando la pantalla de detalle de un cliente
+   * necesita ver/descargar los documentos, no en la carga inicial.
+   * Devuelve un mapa id → { declarationHistory, vault, proofFiles }.
+   */
+  async cargarBlobsDeClientes(ids: string[]): Promise<Record<string, { declarationHistory?: any[]; vault?: any[]; proofFiles?: Record<string, any> }>> {
+    const salida: Record<string, { declarationHistory?: any[]; vault?: any[]; proofFiles?: Record<string, any> }> = {};
+    if (!ids || ids.length === 0) return salida;
+    try {
+      const { data, error } = await supabase
+        .from('clients')
+        .select('id, declaration_history, vault, sri_declaraciones(id, type, period, proof_file)')
+        .in('id', ids);
+      if (error) throw error;
+      (data || []).forEach((row: any) => {
+        const proofFiles: Record<string, any> = {};
+        (Array.isArray(row.sri_declaraciones) ? row.sri_declaraciones : []).forEach((d: any) => {
+          if (d && d.proof_file) {
+            const tipo = (d.type || '').toUpperCase();
+            proofFiles[`${tipo}_${String(d.period || '').toUpperCase()}`] = d.proof_file;
+            if (d.id) proofFiles[`id:${d.id}`] = d.proof_file;
+          }
+        });
+        salida[row.id] = {
+          declarationHistory: Array.isArray(row.declaration_history) ? row.declaration_history : [],
+          vault: Array.isArray(row.vault) ? row.vault : [],
+          proofFiles,
+        };
+      });
+    } catch (e) {
+      console.warn('[SupabaseService] cargarBlobsDeClientes falló (los documentos se pedirán al abrir el detalle):', e);
+    }
+    return salida;
+  },
+
   async upsertClient(client: Client): Promise<void> {
     // 🛡️ PRESERVAR COMPROBANTES: Si el cliente en memoria no tiene proof_file en algún período,
     // pero la base de datos ya lo tiene guardado (ej. subido por la extensión), conservamos el comprobante existente.
     let existingDeclsInDb: any[] = [];
+    let existingVaultInDb: any[] | null = null;
+    let existingHistoryInDb: any[] | null = null;
     try {
       const { data: currentDbClient } = await supabase
         .from('clients')
-        .select('declaration_history')
+        .select('declaration_history, vault')
         .eq(client.id ? 'id' : 'ruc', client.id || client.ruc)
         .maybeSingle();
       if (currentDbClient && Array.isArray(currentDbClient.declaration_history)) {
         existingDeclsInDb = currentDbClient.declaration_history;
+        existingHistoryInDb = currentDbClient.declaration_history;
+      }
+      if (currentDbClient && Array.isArray((currentDbClient as any).vault)) {
+        existingVaultInDb = (currentDbClient as any).vault;
       }
     } catch (e) {
       // Ignorar fallo si la red está lenta o tabla inaccesible
@@ -156,6 +220,17 @@ export const SupabaseService = {
 
     const clientToMap = { ...client, declarations: mergedDeclarations };
     const mappedClient = sanitizeClientPayload(this.mapClientToDb(clientToMap), `guardando ${client.ruc || client.id}`);
+
+    // ⚡ 19-dic-2026 · Con la carga liviana, `client.vault`/`declaration_history` pueden
+    // venir vacíos (no se pidieron). NUNCA pisar en la base lo que ya existe:
+    // si el cliente en memoria no trae blobs, se conserva lo que hay en la nube.
+    if (existingVaultInDb && (!Array.isArray(client.vault) || client.vault.length === 0)) {
+      mappedClient.vault = existingVaultInDb;
+    }
+    if (existingHistoryInDb && existingHistoryInDb.length > 0
+        && (!Array.isArray(client.declarations) || (client.declarations || []).length === 0)) {
+      mappedClient.declaration_history = existingHistoryInDb;
+    }
 
     // Intento 1 (camino normal): upsert por RUC.
     let { error } = await supabase

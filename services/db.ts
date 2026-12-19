@@ -377,9 +377,12 @@ export const db = {
         if (USE_SUPABASE && (collectionName === 'sc_pro_clients' || collectionName === 'sc_pro_tasks')) {
             try {
                 // Timeout promise to not wait forever for Supabase
+                // ⚡ 19-dic-2026: los clientes se piden LIVIANOS (sin declaration_history
+                // ni vault, que son ~12 MB de PDFs en base64). Los documentos se traen
+                // aparte al abrir el detalle de un cliente (ver cargarBlobsDeClientes).
                 const sbPromise = collectionName === 'sc_pro_tasks'
                     ? SupabaseService.getTasks()
-                    : SupabaseService.getClients();
+                    : SupabaseService.getClients({ liviano: true });
                 sbResults = await sbPromise;
                 sbLoaded = true;
                 console.log(`📡 Supabase Loaded: ${sbResults.length} records.`);

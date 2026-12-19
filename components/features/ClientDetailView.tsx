@@ -7,6 +7,7 @@ import { UnifiedStorageService } from '../../services/unifiedStorageService';
 import { getClientServiceFee, isCourtesyClient } from '../../services/clientService';
 import { db } from '../../services/db';
 import { downloadStoredFile } from '../../services/fileService';
+import { SupabaseService } from '../../services/supabaseClientService';
 import { isPast, subMonths, subYears, addDays, getYear } from 'date-fns';
 import {
     X, Edit, BrainCircuit, Check, DollarSign, RotateCcw, Eye, EyeOff, Copy,
@@ -133,6 +134,42 @@ export const ClientDetailView: React.FC<ClientDetailViewProps> = memo(({ client,
     React.useEffect(() => {
         setEditedClient(client);
     }, [client]);
+
+    // ⚡ 19-dic-2026 · Carga perezosa de los blobs pesados de ESTE cliente.
+    // La lista llega sin `declaration_history`/`vault`/`proof_file` (~12 MB
+    // ahorrados por carga). Al abrir el detalle se piden sólo para este cliente
+    // y se rellenan los comprobantes/documentos.
+    React.useEffect(() => {
+        let vivo = true;
+        const necesitaBlobs = !(client.declarations || []).some((d: any) => d?.proof_file)
+            && !(client as any).declarationHistory
+            && !(client as any).vault;
+        if (!client.id || !necesitaBlobs) return;
+        SupabaseService.cargarBlobsDeClientes([client.id]).then(blobs => {
+            if (!vivo) return;
+            const b = blobs[client.id];
+            if (!b) return;
+            setEditedClient(prev => {
+                if (!prev || prev.id !== client.id) return prev;
+                // Rellenar proof_file de las declaraciones por type+period (o id)
+                const decls = (prev.declarations || []).map((d: any) => {
+                    if (!d) return d;
+                    const tipo = (d.type || (d.period?.includes('ANEXO') ? 'ANEXO' : d.period?.length === 7 ? 'IVA' : 'RENTA')).toUpperCase();
+                    const key = `${tipo}_${String(d.period || '').toUpperCase()}`;
+                    const pf = b.proofFiles?.[key] || (d.id ? b.proofFiles?.[`id:${d.id}`] : undefined);
+                    if (pf && !d.proof_file) return { ...d, proof_file: pf };
+                    return d;
+                });
+                return {
+                    ...prev,
+                    declarations: decls,
+                    ...(b.declarationHistory && b.declarationHistory.length ? { declarationHistory: b.declarationHistory } : {}),
+                    ...(b.vault && b.vault.length ? { vault: b.vault } : {}),
+                } as Client;
+            });
+        }).catch(() => { /* queda sin blobs: se piden al abrir las pestañas */ });
+        return () => { vivo = false; };
+    }, [client.id]);
 
     const [obligation, setObligation] = useState(getStatusIndicator(client));
 
