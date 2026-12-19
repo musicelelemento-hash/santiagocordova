@@ -48,6 +48,52 @@ export function rolDeRespaldo(item: { ruc?: string }): RolFirma {
     return rucValidoBasico(item.ruc) ? 'externo_ruc' : 'externo_sin_ruc';
 }
 
+const soloDigitos = (s?: string) => (s || '').replace(/\D/g, '');
+const normNombre = (s?: string) =>
+    (s || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * 19-dic-2026 · ¿Esta firma corresponde a un cliente del menú «Clientes»?
+ * (pedido del usuario: las firmas cuyo nombre/RUC NO estén en Clientes se
+ * marcan como EXTERNAS). Se compara:
+ *   1) por RUC (los 13 dígitos; o los 10 de cédula al inicio);
+ *   2) por nombre normalizado (sin tildes/puntos) si no hay RUC.
+ * Devuelve el cliente que coincide (o undefined).
+ */
+export function clienteDelDirectorio<T extends { ruc?: string; name?: string }>(
+    firma: { ruc?: string; titular?: string; name?: string },
+    clientes: T[],
+): T | undefined {
+    const rucF = soloDigitos(firma.ruc);
+    if (rucF.length >= 10) {
+        const porRuc = clientes.find(c => {
+            const r = soloDigitos(c.ruc);
+            return r.length >= 10 && (r === rucF || r.slice(0, 10) === rucF.slice(0, 10));
+        });
+        if (porRuc) return porRuc;
+    }
+    const nombreF = normNombre(firma.titular || firma.name);
+    if (nombreF.length >= 5) {
+        return clientes.find(c => normNombre(c.name) === nombreF);
+    }
+    return undefined;
+}
+
+/** Rol de una firma considerando el directorio: si está en Clientes y declara → cliente; si no → externa. */
+export function rolDeFirmaEnDirectorio(
+    firma: { ruc?: string; titular?: string; name?: string },
+    clientes: Array<{ ruc?: string; name?: string; requiresDeclarations?: boolean; clientType?: string; isDeleted?: boolean; isActive?: boolean }>,
+): RolFirma {
+    const c = clienteDelDirectorio(firma, clientes.filter(x => !x.isDeleted && x.isActive));
+    if (c) {
+        const declara = c.requiresDeclarations !== false && c.clientType !== 'solo_plan';
+        if (declara) return 'cliente';
+    }
+    return rucValidoBasico(firma.ruc) ? 'externo_ruc' : 'externo_sin_ruc';
+}
+
 /**
  * Orden por vigencia: primero la que vence antes (más urgente), y al final las
  * que no tienen fecha. Devuelve un comparador estable para `Array.sort`.

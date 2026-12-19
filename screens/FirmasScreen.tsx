@@ -17,7 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { type Screen } from '../types';
 import { downloadStoredFile } from '../services/fileService';
 import { isValidRuc } from '../utils/p12Reader';
-import { rolDeFirma, rolDeRespaldo, compararPorVigencia, diasParaVencer } from '../utils/firmasRoles';
+import { rolDeFirma, rolDeRespaldo, compararPorVigencia, diasParaVencer, clienteDelDirectorio } from '../utils/firmasRoles';
 import { listarFichas, guardarFicha } from '../services/firmasFicha';
 import { revisarAvisosDeFirmas, contarAvisosPendientes, resumenCarteraFirmas } from '../services/firmasAlertas';
 import { estadoDeFirma, diasHastaVencer, mensajeRenovacion, etiquetaOrigen } from '../utils/firmasControl';
@@ -342,11 +342,16 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
 
         const uniqueList = Array.from(uniqueMap.values());
 
-        // 2. Excluir estrictamente a cualquier persona que YA SEA UN CLIENTE ACTIVO en el directorio principal
+        // 2. Excluir de «Externas» a cualquiera que YA SEA CLIENTE del directorio
+        //    (activo) — por RUC O por nombre (19-dic-2026: pedido del usuario:
+        //    las firmas cuyo nombre NO esté en el menú Clientes se marcan como
+        //    externas; las que sí coinciden con un cliente no son externas).
         const externalOnly = uniqueList.filter(b => {
-            if (!b.ruc) return true;
-            const existsInActive = clients.some(c => !c.isDeleted && c.isActive && c.ruc.trim() === b.ruc.trim());
-            return !existsInActive;
+            const activos = clients.filter(c => !c.isDeleted && c.isActive);
+            const cliente = clienteDelDirectorio({ ruc: b.ruc, titular: b.titular }, activos);
+            if (!cliente) return true;                 // no está en Clientes → externa
+            const declara = cliente.requiresDeclarations !== false && cliente.clientType !== 'solo_plan';
+            return !declara;                            // está en Clientes pero no declara → sigue externa
         });
 
         // 3. Filtro de búsqueda
@@ -1302,6 +1307,9 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                     <td className="py-4 px-5 text-center font-bold text-on-surface-variant">{idx + 1}</td>
                                                     <td className="py-4 px-5">
                                                         <span className="font-bold text-on-surface uppercase tracking-tight block text-sm font-display">{item.titular}</span>
+                                                        <span className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border bg-purple-500/15 border-purple-500/30 text-purple-600 dark:text-purple-300">
+                                                            <Archive size={9} /> Externa
+                                                        </span>
                                                         <span className="text-[10px] text-on-surface-variant font-bold block">{item.ruc || 'Sin RUC registrado'}</span>
                                                         <span className="text-[9px] text-on-surface-variant block font-mono">{item.fileName}</span>
                                                         {(() => {
