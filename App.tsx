@@ -60,6 +60,7 @@ const NotificacionesScreen = React.lazy(() => import('./screens/NotificacionesSc
 const AdaptadorConvert = React.lazy(() => import('./components/features/AdaptadorConvert').then(m => ({ default: m.AdaptadorConvert })));
 const GlobalUploadModal = React.lazy(() => import('./components/features/GlobalUploadModal').then(m => ({ default: m.GlobalUploadModal })));
 const SuggestionBox = React.lazy(() => import('./components/features/SuggestionBox'));
+import { LimpiezaAutoBanner } from './components/features/LimpiezaAutoBanner';
 const CommandPalette = React.lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })));
 const GlobalNewClientModal = React.lazy(() => import('./components/features/GlobalNewClientModal').then(m => ({ default: m.GlobalNewClientModal })));
 const ClientDetailView = React.lazy(() => import('./components/features/ClientDetailView').then(m => ({ default: m.ClientDetailView })));
@@ -1319,6 +1320,8 @@ const [appState, setAppState] = useState<AppState>(() => {
                     >Reintentar</button>
                   </div>
                 )}
+                {/* 19-dic-2026: aviso/auto de limpieza de PDFs (egress/espacio) */}
+                <LimpiezaAutoBanner onIrAjustes={() => navigate('settings' as Screen)} />
                 <Suspense fallback={<ScreenLoader />}>
                   {renderScreen()}
                 </Suspense>

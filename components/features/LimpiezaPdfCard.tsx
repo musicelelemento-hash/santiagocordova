@@ -3,6 +3,7 @@ import { Trash2, HardDrive, RefreshCw, CheckCircle2, AlertTriangle, UploadCloud 
 import { useToast } from '../../context/ToastContext';
 import { simularLimpiezaPdf, aplicarLimpiezaPdf, type ResumenLimpieza } from '../../services/retentionPdfService';
 import { simularMigracionPdfR2, aplicarMigracionPdfR2, type ResumenMigracion } from '../../services/migracionPdfR2';
+import { leerModo, guardarModo, type ModoLimpieza } from '../../services/limpiezaAuto';
 
 /**
  * Limpieza de PDFs de declaraciones (19-dic-2026).
@@ -88,6 +89,9 @@ export const LimpiezaPdfCard: React.FC = () => {
     const card = 'p-5 rounded-2xl border border-slate-200 dark:border-foreground/10 bg-white dark:bg-surface-low';
     const titulo = 'text-[9px] font-black uppercase tracking-widest text-on-surface-variant';
 
+    const [modoAuto, setModoAuto] = useState<ModoLimpieza>(() => leerModo());
+    const cambiarModoAuto = (m: ModoLimpieza) => { setModoAuto(m); guardarModo(m); };
+
     return (
         <div className={card}>
             <div className="flex items-center gap-2">
@@ -98,6 +102,19 @@ export const LimpiezaPdfCard: React.FC = () => {
                         Poda el PDF pesado de lo ya pagado y avisado. Mensuales: año en curso + últimos 6 meses. Semestrales/renta: 3 años. Queda la constancia.
                     </p>
                 </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant">
+                <span className="font-bold">Automatizar:</span>
+                <select
+                    value={modoAuto}
+                    onChange={(e) => cambiarModoAuto(e.target.value as ModoLimpieza)}
+                    className="rounded-xl border border-slate-200 dark:border-foreground/10 bg-white dark:bg-surface-low px-2 py-1.5 text-[10px] font-bold text-on-surface"
+                >
+                    <option value="avisar">Avisar arriba (recomendado)</option>
+                    <option value="auto">Automático (1 vez al día)</option>
+                    <option value="off">No avisar / no automático</option>
+                </select>
+                <span className="text-[10px]">— se revisa al abrir la app, una vez al día.</span>
             </div>
 
             {simulacion && (
