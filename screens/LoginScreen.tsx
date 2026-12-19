@@ -80,63 +80,72 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
         }
 
         const isEmail = cleanIdentifier.includes('@');
+        let adminAuthErrMsg = '';
 
-        // 1. Si parece correo, autenticar primero como Administrador (Supabase Auth)
-        if (isEmail) {
-            const { error: adminAuthErr } = await authService.signIn(cleanIdentifier, cleanPassword);
-            if (!adminAuthErr) {
-                localStorage.setItem(RATE_KEY, '0');
-                localStorage.removeItem(RATE_TS_KEY);
-                setPassword('');
-                onSuccess('admin');
-                setIsSubmitting(false);
+        try {
+            // 1. Si parece correo, autenticar primero como Administrador (Supabase Auth)
+            if (isEmail) {
+                const { error: adminAuthErr } = await authService.signIn(cleanIdentifier, cleanPassword);
+                if (!adminAuthErr) {
+                    localStorage.setItem(RATE_KEY, '0');
+                    localStorage.removeItem(RATE_TS_KEY);
+                    setPassword('');
+                    onSuccess('admin');
+                    return;
+                }
+                adminAuthErrMsg = adminAuthErr.message || '';
+            }
+
+            // 2. Verificar si es Cliente registrado por RUC o Cédula (con su clave SRI)
+            const foundClient = clients.find(c =>
+                (c.ruc === cleanIdentifier || (cleanIdentifier.length === 10 && c.ruc.startsWith(cleanIdentifier))) &&
+                c.sriPassword === cleanPassword
+            );
+
+            if (foundClient) {
+                if (foundClient.isActive === false) {
+                    setError('Su cuenta se encuentra pausada o inactiva. Contacte a su asesor contable.');
+                } else {
+                    localStorage.setItem(RATE_KEY, '0');
+                    localStorage.removeItem(RATE_TS_KEY);
+                    setPassword('');
+                    onSuccess('client', foundClient);
+                }
                 return;
             }
-        }
 
-        // 2. Verificar si es Cliente registrado por RUC o Cédula (con su clave SRI)
-        const foundClient = clients.find(c => 
-            (c.ruc === cleanIdentifier || (cleanIdentifier.length === 10 && c.ruc.startsWith(cleanIdentifier))) &&
-            c.sriPassword === cleanPassword
-        );
+            // 3. Fallback administrativo: si el admin no usó arroba en el formulario pero tiene cuenta
+            if (!isEmail) {
+                const { error: fallbackAdminErr } = await authService.signIn(cleanIdentifier, cleanPassword);
+                if (!fallbackAdminErr) {
+                    localStorage.setItem(RATE_KEY, '0');
+                    localStorage.removeItem(RATE_TS_KEY);
+                    setPassword('');
+                    onSuccess('admin');
+                    return;
+                }
+                adminAuthErrMsg = fallbackAdminErr.message || adminAuthErrMsg;
+            }
 
-        if (foundClient) {
-            if (foundClient.isActive === false) {
-                setError('Su cuenta se encuentra pausada o inactiva. Contacte a su asesor contable.');
+            // Si ninguna combinación fue válida
+            const newAttempts = attempts + 1;
+            localStorage.setItem(RATE_KEY, String(newAttempts));
+            if (newAttempts >= 5) {
+                const unblockAt = Date.now() + 30_000;
+                localStorage.setItem(RATE_TS_KEY, String(unblockAt));
+                setRateError('5 intentos fallidos. Acceso bloqueado por 30 segundos.');
+            } else if (adminAuthErrMsg && /conexi|tardó|network|fetch|timeout/i.test(adminAuthErrMsg)) {
+                // Falla de red sí importa: se muestra el mensaje real (no "credenciales").
+                setError(adminAuthErrMsg);
             } else {
-                localStorage.setItem(RATE_KEY, '0');
-                localStorage.removeItem(RATE_TS_KEY);
-                setPassword('');
-                onSuccess('client', foundClient);
+                setError(`Credenciales no reconocidas. Verifique sus datos de acceso. (Intento ${newAttempts}/5)`);
             }
+        } catch (err: any) {
+            // Nunca dejar el botón colgado en «Autenticando…»
+            setError(err?.message || 'No se pudo completar el acceso. Inténtalo de nuevo.');
+        } finally {
             setIsSubmitting(false);
-            return;
         }
-
-        // 3. Fallback administrativo: si el admin no usó arroba en el formulario pero tiene cuenta
-        if (!isEmail) {
-            const { error: fallbackAdminErr } = await authService.signIn(cleanIdentifier, cleanPassword);
-            if (!fallbackAdminErr) {
-                localStorage.setItem(RATE_KEY, '0');
-                localStorage.removeItem(RATE_TS_KEY);
-                setPassword('');
-                onSuccess('admin');
-                setIsSubmitting(false);
-                return;
-            }
-        }
-
-        // Si ninguna combinación fue válida
-        const newAttempts = attempts + 1;
-        localStorage.setItem(RATE_KEY, String(newAttempts));
-        if (newAttempts >= 5) {
-            const unblockAt = Date.now() + 30_000;
-            localStorage.setItem(RATE_TS_KEY, String(unblockAt));
-            setRateError('5 intentos fallidos. Acceso bloqueado por 30 segundos.');
-        } else {
-            setError(`Credenciales no reconocidas. Verifique sus datos de acceso. (Intento ${newAttempts}/5)`);
-        }
-        setIsSubmitting(false);
     };
 
     return (
@@ -337,12 +346,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
                             </AnimatePresence>
 
                             {/* Submit Button (Alto h-14, Robusto y Cómodo) */}
+                            {/* 19-dic-2026: no deshabilitar por campos vacíos (en móvil el
+                                botón quedaba con cursor "prohibido" y sin explicación). Sólo se
+                                deshabilita mientras autentica; si faltan datos, handleLogin muestra el aviso. */}
                             <motion.button
                                 type="submit"
-                                disabled={isSubmitting || !identifier || !password}
-                                whileHover={{ scale: isSubmitting || !identifier || !password ? 1 : 1.015 }}
-                                whileTap={{ scale: isSubmitting || !identifier || !password ? 1 : 0.98 }}
-                                className="w-full h-14 mt-3 bg-gradient-to-r from-brand-teal to-teal-500 hover:from-teal-400 hover:to-teal-600 text-white font-black rounded-2xl transition-all duration-300 flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed text-xs uppercase tracking-widest shadow-xl shadow-brand-teal/20 relative overflow-hidden group cursor-pointer"
+                                disabled={isSubmitting}
+                                whileHover={{ scale: isSubmitting ? 1 : 1.015 }}
+                                whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
+                                className={`w-full h-14 mt-3 bg-gradient-to-r from-brand-teal to-teal-500 hover:from-teal-400 hover:to-teal-600 text-white font-black rounded-2xl transition-all duration-300 flex items-center justify-center gap-3 text-xs uppercase tracking-widest shadow-xl shadow-brand-teal/20 relative overflow-hidden group cursor-pointer ${isSubmitting ? 'opacity-70 cursor-wait' : ''} ${(!identifier || !password) ? 'opacity-80' : ''}`}
                             >
                                 {/* Shimmer Effect */}
                                 <div className="absolute inset-0 w-1/2 h-full bg-white/20 skew-x-12 -translate-x-full group-hover:translate-x-[300%] transition-transform duration-1000 ease-in-out pointer-events-none" />

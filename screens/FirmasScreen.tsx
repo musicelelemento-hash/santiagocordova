@@ -315,6 +315,18 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
         return { withSignature, withoutSignature, conRuc, soloFirma, getDaysLeft, expired, expiringSoon, ok, gruposVigencia };
     }, [clients, searchTerm, selectedProvider, roleFilter, sortMode]);
 
+    /**
+     * 19-dic-2026: la tabla de firmas se filtra según la pestaña activa.
+     * 'con-ruc' (Clientes nuestros) → sólo clientes que declaran; 'solo-firma'
+     * (Externas) → sólo las que no son clientes nuestros. Antes ambas pestañas
+     * no mostraban nada (o lo mismo que «Clientes Activos»).
+     */
+    const filasFirmas = useMemo(() => {
+        if (tab === 'con-ruc') return signatureData.conRuc;
+        if (tab === 'solo-firma') return signatureData.soloFirma;
+        return signatureData.withSignature;
+    }, [tab, signatureData]);
+
     const filteredBackupSignatures = useMemo(() => {
         // 1. Desduplicar el arreglo por RUC + Caducidad (o Titular + Nombre de archivo)
         const uniqueMap = new Map<string, BackupSignatureItem>();
@@ -484,8 +496,9 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
         <div className="space-y-6 animate-in fade-in duration-300 pb-24 font-sans">
 
             {/* ── HERO: cabecera limpia + acciones (18-dic: rediseño visual) ── */}
-            <div className="relative overflow-hidden rounded-[2rem] border border-foreground/10 bg-surface-low shadow-xl backdrop-blur-2xl">
+            <div className="relative overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-[0_10px_30px_-18px_rgba(15,23,42,0.25)] backdrop-blur-2xl dark:border-foreground/10 dark:bg-surface-low">
                 <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-tertiary via-primary to-purple-500" />
+                <div className="absolute inset-0 bg-[radial-gradient(120%_120%_at_100%_0%,rgba(4,177,123,0.08),transparent_55%)] dark:hidden" />
                 <div className="absolute top-0 right-0 h-56 w-56 rounded-full bg-tertiary/10 blur-3xl pointer-events-none" />
 
                 <div className="relative z-10 flex flex-col gap-6 p-6 md:flex-row md:items-center md:justify-between md:p-8">
@@ -600,12 +613,12 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
             </div>
 
             {/* ── BARRA DE BÚSQUEDA, PESTAÑAS Y SWITCHER DE VISTA (Stitch Obsidian Luxury) ── */}
-            <div className="sticky top-0 z-30 -mx-1 rounded-2xl border border-foreground/10 bg-surface/90 px-3 py-3 backdrop-blur-xl flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+            <div className="sticky top-0 z-30 -mx-1 rounded-2xl border border-slate-200 bg-white/90 px-3 py-3 shadow-[0_8px_24px_-20px_rgba(15,23,42,0.4)] backdrop-blur-xl flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 dark:border-foreground/10 dark:bg-surface/90">
                 <div className="flex flex-wrap items-center gap-3">
                     {/* Pestañas de Estado */}
-                    <div className="flex items-center gap-1.5 bg-surface-lowest p-1.5 rounded-2xl border border-foreground/10 w-fit">
+                    <div className="flex items-center gap-1.5 bg-surface-lowest p-1.5 rounded-2xl border border-foreground/10 w-fit max-w-full overflow-x-auto no-scrollbar">
                         <button
-                            onClick={() => setTab('vigentes')}
+                            onClick={() => { setTab('vigentes'); setRoleFilter('todos'); }}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'vigentes'
                                     ? 'bg-foreground/15 text-on-surface shadow-lg border border-foreground/20'
@@ -619,7 +632,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             </span>
                         </button>
                         <button
-                            onClick={() => setTab('con-ruc')}
+                            onClick={() => { setTab('con-ruc'); setRoleFilter('todos'); }}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'con-ruc'
                                     ? 'bg-tertiary/20 text-tertiary shadow-lg border border-tertiary/30'
@@ -633,7 +646,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             </span>
                         </button>
                         <button
-                            onClick={() => setTab('solo-firma')}
+                            onClick={() => { setTab('solo-firma'); setRoleFilter('todos'); }}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'solo-firma'
                                     ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 shadow-lg border border-amber-500/30'
@@ -647,7 +660,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                             </span>
                         </button>
                         <button
-                            onClick={() => setTab('sin-firma')}
+                            onClick={() => { setTab('sin-firma'); setRoleFilter('todos'); }}
                             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-300 cursor-pointer ${
                                 tab === 'sin-firma'
                                     ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 shadow-lg border border-rose-500/30'
@@ -742,8 +755,8 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                 </div>
             </div>
 
-            {/* ── TAB 1: CLIENTES ACTIVOS VIGENTES / POR CADUCIDAD ── */}
-            {tab === 'vigentes' && (
+            {/* ── TAB 1: CLIENTES ACTIVOS VIGENTES / POR CADUCIDAD (también 'con-ruc' y 'solo-firma') ── */}
+            {(tab === 'vigentes' || tab === 'con-ruc' || tab === 'solo-firma') && (
                 <div className="space-y-6">
                     {(signatureData.expired.length > 0 || signatureData.expiringSoon.length > 0) && (
                         <div className="flex items-center gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 shadow-lg">
@@ -756,7 +769,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                         </div>
                     )}
 
-                    {signatureData.withSignature.length === 0 ? (
+                    {filasFirmas.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
                             <div className="p-6 rounded-3xl bg-foreground/5 border border-foreground/10">
                                 <KeyRound size={32} className="text-on-surface-variant" />
@@ -791,7 +804,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                         <tbody className="divide-y divide-foreground/5 text-xs">
                                             {/* 18-dic: en orden «Por vigencia (urge)» se agrupa por caducidad.
                                                 La cabecera se intercala antes de la primera fila de cada grupo. */}
-                                            {signatureData.withSignature.flatMap((client, idx) => {
+                                            {filasFirmas.flatMap((client, idx) => {
                                                 const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
                                                 const isExpired = daysLeft !== null && daysLeft < 0;
                                                 const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
@@ -801,7 +814,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                                                 const grupoKey = isExpired ? 'caducadas' : isExpiringSoon ? 'vencen' : 'vigentes';
                                                 const grupoPrevioKey = idx > 0
                                                     ? (() => {
-                                                        const prev = signatureData.withSignature[idx - 1].signatureExpirationDate;
+                                                        const prev = filasFirmas[idx - 1].signatureExpirationDate;
                                                         const pd = signatureData.getDaysLeft(prev);
                                                         return pd !== null && pd < 0 ? 'caducadas' : (pd !== null && pd >= 0 && pd <= 30 ? 'vencen' : 'vigentes');
                                                     })()
@@ -1003,7 +1016,7 @@ export const FirmasScreen: React.FC<FirmasScreenProps> = ({ navigate }) => {
                         ) : (
                             /* VISTA TARJETAS (FORMATO CERTIFICADO OFICIAL) */
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                                {signatureData.withSignature.map((client) => {
+                                {filasFirmas.map((client) => {
                                     const daysLeft = signatureData.getDaysLeft(client.signatureExpirationDate);
                                     const isExpired = daysLeft !== null && daysLeft < 0;
                                     const isExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;

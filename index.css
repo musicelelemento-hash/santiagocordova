@@ -160,6 +160,36 @@ h1, h2, h3, h4 {
     border-color: hsla(var(--primary), 0.28);
 }
 
+/* 19-dic-2026 · Refinamiento del TEMA CLARO (pedido del usuario):
+   el blanco se veía plano. Se le da superficie y separación a las secciones,
+   sombras suaves y bordes más definidos sin cambiar la paleta. */
+:root:not(.dark) .glass-zen {
+    background: hsla(0 0% 100% / 0.92);
+    border-color: rgba(15, 23, 42, 0.08);
+}
+:root:not(.dark) body header.panel-barra {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border-bottom-color: rgba(15, 23, 42, 0.08) !important;
+    box-shadow: 0 8px 30px -18px rgba(15, 23, 42, 0.18);
+}
+:root:not(.dark) .panel-tarjeta,
+:root:not(.dark) .panel-tarjeta-plana {
+    box-shadow: 0 10px 30px -18px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.04);
+}
+/* tablas del panel en claro: encabezado con algo de color y filas legibles */
+:root:not(.dark) table thead tr {
+    background-color: hsl(210 40% 96%);
+}
+/* tarjetas de resumen de Firmas: borde un poco más marcado en claro */
+:root:not(.dark) .rounded-2xl.border.border-foreground\/10,
+:root:not(.dark) .rounded-3xl.border.border-foreground\/10 {
+    border-color: rgba(15, 23, 42, 0.08);
+}
+/* separadores de grupo de Firmas en claro */
+:root:not(.dark) .bg-rose-500\/5 { background-color: rgba(244, 63, 94, 0.05); }
+:root:not(.dark) .bg-amber-500\/5 { background-color: rgba(245, 158, 11, 0.06); }
+:root:not(.dark) .bg-emerald-500\/5 { background-color: rgba(16, 185, 129, 0.05); }
+
 .tactical-glow-primary {
     box-shadow: 0 0 40px -10px hsla(var(--primary), 0.3);
 }
