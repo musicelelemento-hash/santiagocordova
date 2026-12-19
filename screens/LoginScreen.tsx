@@ -80,12 +80,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
         }
 
         const isEmail = cleanIdentifier.includes('@');
+        // 19-dic-2026: el correo se normaliza a minúsculas (el usuario escribió
+        // «admin@Santiagocordova.com» con mayúscula; Supabase Auth compara en
+        // minúsculas y un correo con mayúscula puede no encontrar al usuario).
+        const emailNormalizado = isEmail ? cleanIdentifier.toLowerCase() : cleanIdentifier;
         let adminAuthErrMsg = '';
 
         try {
             // 1. Si parece correo, autenticar primero como Administrador (Supabase Auth)
             if (isEmail) {
-                const { error: adminAuthErr } = await authService.signIn(cleanIdentifier, cleanPassword);
+                const { error: adminAuthErr } = await authService.signIn(emailNormalizado, cleanPassword);
                 if (!adminAuthErr) {
                     localStorage.setItem(RATE_KEY, '0');
                     localStorage.removeItem(RATE_TS_KEY);
@@ -127,6 +131,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
                 adminAuthErrMsg = fallbackAdminErr.message || adminAuthErrMsg;
             }
 
+            // 19-dic-2026: si el fallo es de CONEXIÓN con Supabase (servidor caído,
+            // 522/504, timeout, sin red), NO es un intento de clave equivocada:
+            // no se suma al bloqueo y se dice claro qué pasa. Antes cada caída
+            // del proyecto de Supabase generaba "5 intentos fallidos" falsos.
+            const errorDeConexion = !!adminAuthErrMsg && /conexi|tardó|network|fetch|timeout|servidor|522|504|failed to fetch/i.test(adminAuthErrMsg);
+            if (errorDeConexion) {
+                setError('No se pudo conectar con el servidor de acceso (Supabase). Puede estar caído o pausado. Revisa supabase.com/dashboard y reintenta en un momento; no se cuenta como intento fallido.');
+                return;
+            }
+
             // Si ninguna combinación fue válida
             const newAttempts = attempts + 1;
             localStorage.setItem(RATE_KEY, String(newAttempts));
@@ -134,9 +148,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
                 const unblockAt = Date.now() + 30_000;
                 localStorage.setItem(RATE_TS_KEY, String(unblockAt));
                 setRateError('5 intentos fallidos. Acceso bloqueado por 30 segundos.');
-            } else if (adminAuthErrMsg && /conexi|tardó|network|fetch|timeout/i.test(adminAuthErrMsg)) {
-                // Falla de red sí importa: se muestra el mensaje real (no "credenciales").
-                setError(adminAuthErrMsg);
             } else {
                 setError(`Credenciales no reconocidas. Verifique sus datos de acceso. (Intento ${newAttempts}/5)`);
             }
@@ -281,6 +292,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
                                         placeholder="Ingrese RUC, Cédula o Correo de Acceso"
                                         autoComplete="username"
                                         name="username"
+                                        autoCapitalize="none"
+                                        autoCorrect="off"
+                                        spellCheck={false}
                                         autoFocus
                                     />
                                 </div>
@@ -303,6 +317,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onBack, cli
                                         placeholder="••••••••••••"
                                         autoComplete="current-password"
                                         name="password"
+                                        autoCapitalize="none"
+                                        autoCorrect="off"
+                                        spellCheck={false}
                                     />
                                     <button
                                         type="button"
