@@ -4,6 +4,7 @@ import * as LucideIcons from 'lucide-react';
 import { getClientDebtSummary, getClientUndeclaredSummary } from '../../services/complianceEngine';
 import { getClientServiceFee } from '../../services/clientService';
 import { getWhatsAppUrl } from '../../services/sri';
+import { RegimenBadge } from '../ui/RegimenBadge';
 
 export type QuickFilterKey = 
     | null
@@ -346,9 +347,8 @@ export const ClientsDashboard: React.FC<ClientsDashboardProps> = ({
                                 </div>
 
                                 {/* Regime badge */}
-                                <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 flex-shrink-0 hidden sm:block">
-                                    {client.regime === TaxRegime.RimpeEmprendedor ? 'EMP' :
-                                     client.regime === TaxRegime.RimpeNegocioPopular ? 'NP' : 'GEN'}
+                                <span className="flex-shrink-0 hidden sm:block">
+                                    <RegimenBadge client={client} compacto />
                                 </span>
 
                                 {/* Debt amount */}

@@ -43,6 +43,7 @@ import { getClientServiceFee } from '../services/clientService';
 import { CountUp } from '../components/lujo/LujoWidgets';
 import { generateDeclarationWhatsAppMessage, getClientIvaFrequency } from '../services/sri';
 import { SriPasswordChangerModal } from '../components/features/SriPasswordChangerModal';
+import { RegimenBadge } from '../components/ui/RegimenBadge';
 
 const TelemetryOrb3D = React.lazy(() => import('../components/3d/TelemetryOrb3D'));
 
@@ -2070,9 +2071,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                                             <h5 className="text-xs font-bold text-on-surface uppercase truncate font-display">
                                                                 {client.name}
                                                             </h5>
-                                                            <span className="text-[9px] font-bold text-on-surface-variant bg-foreground/5 px-2 py-0.5 rounded-md uppercase border border-foreground/5">
-                                                                {client.regime === TaxRegime.General ? 'General' : client.regime === TaxRegime.RimpeEmprendedor ? 'Emprendedor' : 'Popular'}
-                                                            </span>
+                                                            <RegimenBadge client={client} compacto />
                                                         </div>
                                                         <div className="flex items-center gap-2 mt-1">
                                                             <span className="text-[10px] text-on-surface-variant font-mono">{client.ruc}</span>
@@ -2812,9 +2811,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({ navi
                                                             <p className="text-xs font-bold text-on-surface uppercase truncate font-display">{c.name}</p>
                                                             <div className="flex items-center gap-2 mt-0.5">
                                                                 <p className="text-[10px] text-on-surface-variant font-mono">{c.ruc}</p>
-                                                                <span className="text-[9px] font-bold text-on-surface-variant bg-foreground/5 px-1.5 py-0.5 rounded-md uppercase border border-foreground/5">
-                                                                    {c.regime === TaxRegime.General ? 'General' : c.regime === TaxRegime.RimpeEmprendedor ? 'Emprendedor' : 'Popular'}
-                                                                </span>
+                                                                <RegimenBadge client={c} compacto />
                                                             </div>
                                                         </div>
                                                     </div>

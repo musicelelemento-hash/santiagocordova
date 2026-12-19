@@ -7,6 +7,7 @@ import { esRucSociedad, clienteRequiereAts } from '../../services/sri';
 import { descargarAtsDeCliente } from '../../services/atsService';
 import { useToast } from '../../context/ToastContext';
 import CompanyBadge from '../ui/CompanyBadge';
+import { RegimenBadge } from '../ui/RegimenBadge';
 import { getClientServiceFee } from '../../services/clientService';
 import { isPast, differenceInCalendarDays, differenceInHours } from 'date-fns';
 import * as LucideIcons from 'lucide-react';
@@ -210,9 +211,7 @@ export const ClientCard: React.FC<ClientCardProps> = memo(({ client, serviceFees
                                     <span>"{client.taxProfile?.alias || client.tradeName}"</span>
                                 </span>
                             )}
-                            <span className="shrink-0 text-[9px] px-2.5 py-0.5 bg-[#2B6AFF]/10 text-[#2B6AFF] dark:text-[#bfc6e0] border border-[#2B6AFF]/20 rounded-full font-mono font-bold tracking-wider uppercase">
-                                {client.regime.replace('RIMPE - ', 'R-').substring(0, 15)}
-                            </span>
+                            <RegimenBadge client={client} compacto className="shrink-0" />
                             {client.hasElderlyDevolucionIva && (
                                 <span className="shrink-0 text-[9px] px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 rounded-full font-mono font-bold tracking-wider uppercase">
                                     3ra Edad

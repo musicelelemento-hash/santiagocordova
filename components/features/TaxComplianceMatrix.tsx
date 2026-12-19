@@ -16,6 +16,8 @@ import { arePeriodsEqual, getClientCompliance, getObligationsForPeriod, isPeriod
 export { arePeriodsEqual };
 import { useToast } from '../../context/ToastContext';
 import { openClientInNewWindow } from '../../utils/windowManager';
+import { RegimenBadge } from '../ui/RegimenBadge';
+import { etiquetaRegimenCorta, esCompania, regimenDelCliente } from '../../utils/regimenes';
 
 import { SriCampaignWidget } from './SriCampaignWidget';
 import { SalaDeEnvio } from './SalaDeEnvio';
@@ -205,6 +207,8 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
     const [isWorkspaceMode, setIsWorkspaceMode] = useState(false);
     const [filterPastYearDebts, setFilterPastYearDebts] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
+    /** Filtro por régimen en la matriz (19-dic-2026): todos / Popular / Emprendedor / General */
+    const [regimeFiltro, setRegimeFiltro] = useState<'todos' | 'popular' | 'emprendedor' | 'general'>('todos');
     const [densityMode, setDensityMode] = useState<'compact' | 'detailed'>(() => {
         return (localStorage.getItem('sc_matrix_density') as 'compact' | 'detailed') || 'compact';
     });
@@ -1330,6 +1334,11 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
                 if (!matchName && !matchRuc) return false;
             }
 
+            // 19-dic-2026: filtro por régimen (Popular / Emprendedor / General)
+            if (regimeFiltro !== 'todos') {
+                if (regimenDelCliente(c).key !== regimeFiltro) return false;
+            }
+
             const clientFreq = c.taxProfile?.ivaFrequency ||
                 (c.regime === TaxRegime.RimpeEmprendedor ? 'Semestral' :
                  c.regime === TaxRegime.RimpeNegocioPopular ? 'Ninguno' : 'Mensual');
@@ -1439,7 +1448,7 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
             const digitB = parseInt(b.ruc[8], 10) === 0 ? 10 : parseInt(b.ruc[8], 10);
             return digitA - digitB || (a.tradeName || a.name).localeCompare(b.tradeName || b.name);
         });
-    }, [clients, frequency, matrixMode, isWorkspaceMode, filterPastYearDebts, selectedYear, periods, sortPeriod, sortDirection, selectedDigitFilter, sortOption, searchTerm]);
+    }, [clients, frequency, matrixMode, isWorkspaceMode, filterPastYearDebts, selectedYear, periods, sortPeriod, sortDirection, selectedDigitFilter, sortOption, searchTerm, regimeFiltro]);
 
     const alternativeFrequencyMatches = useMemo(() => {
         if (!searchTerm.trim() || matrixMode !== 'IVA') return { count: 0, targetFreq: null as IvaFrequency | null };
@@ -2016,6 +2025,19 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
                             </button>
                         )}
                     </div>
+
+                    {/* Filtro por régimen (19-dic-2026) */}
+                    <select
+                        value={regimeFiltro}
+                        onChange={(e) => setRegimeFiltro(e.target.value as any)}
+                        title="Filtrar por régimen tributario"
+                        className="rounded-2xl border border-white/10 bg-[#0b1326]/80 px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-200 outline-none"
+                    >
+                        <option value="todos">Todos los regímenes</option>
+                        <option value="popular">RIMPE Negocio Popular</option>
+                        <option value="emprendedor">RIMPE Emprendedor</option>
+                        <option value="general">Régimen General</option>
+                    </select>
 
                     {/* Botones Bucle RPA: Llenar vs Recuperar PDFs */}
                     <div className="flex items-center gap-2">
@@ -2599,9 +2621,12 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
 
                                     {/* Badges: Régimen & Firma P12 */}
                                     <div className="flex flex-wrap items-center gap-1.5 mb-3 font-mono">
-                                        <span className="px-2 py-0.5 rounded-lg text-[8px] font-bold uppercase tracking-wider bg-white/5 border border-white/10 text-slate-300">
-                                            {client.regime || 'Régimen General'}
-                                        </span>
+                                        <RegimenBadge client={client} compacto={false} />
+                                        {esCompania(client) && (
+                                            <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">
+                                                Compañía
+                                            </span>
+                                        )}
 
 
 
@@ -3223,9 +3248,10 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
                                                                 );
                                                             })()}
 
-                                                            <span className="text-[8px] text-slate-500 truncate max-w-[90px]">
-                                                                {client.regime ? (client.regime.includes('Emprendedor') ? 'Emprendedor' : client.regime.includes('Popular') ? 'Popular' : 'General') : 'General'}
-                                                            </span>
+                                                            <RegimenBadge client={client} compacto />
+                                                            {esCompania(client) && (
+                                                                <span className="text-[8px] font-bold uppercase text-violet-400">Compañía</span>
+                                                            )}
 
                                                             {/* Telemetría Clave SRI */}
                                                             {(() => {
