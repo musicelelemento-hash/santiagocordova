@@ -13,6 +13,7 @@ import { getBackendUrl, syncDataToSheet } from '../services/sheetApi';
 import { extractDataFromSriPdf } from '../services/pdfExtraction';
 import { MigrationUtility } from '../services/migrationUtility';
 import { SriExtensionsStore } from '../components/features/SriExtensionsStore';
+import { LimpiezaPdfCard } from '../components/features/LimpiezaPdfCard';
 import NotificationChannelsCard from '../components/features/NotificationChannelsCard';
 import { SriPasswordChangerModal } from '../components/features/SriPasswordChangerModal';
 import { db } from '../services/db';
@@ -1220,6 +1221,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ navigate }) => {
                 {/* --- MÓDULO: GESTIÓN DE BÓVEDA & BACKUPS --- */}
                 {(settingsTab === 'all' || settingsTab === 'backup') && (
                     <div className="space-y-8 font-mono">
+                        {/* 0. LIMPIEZA DE PDFs DE DECLARACIONES (19-dic-2026: egress/espacio) */}
+                        <LimpiezaPdfCard />
                         {/* 1. BÓVEDA DE CONTRASEÑAS SRI & CARGA NAVEGADOR */}
                         <div className="p-4 sm:p-8 rounded-[2.5rem] bg-[#051424]/90 border border-amber-500/20 border-t-amber-500/40 shadow-2xl backdrop-blur-2xl relative overflow-hidden">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
