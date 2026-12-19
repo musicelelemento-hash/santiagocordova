@@ -5,7 +5,7 @@ import {
   CalendarDays, ShoppingCart, Globe, Settings, History, ArrowRightLeft,
   Search, Sun, Moon, Zap, X, ArrowRight, Menu, TrendingUp, Copy, Check,
   UserPlus, Pin, Bot, Activity,
-  Bell, ExternalLink, MoreHorizontal, Rocket, MessageCircle } from 'lucide-react';
+  Bell, ExternalLink, MoreHorizontal, Rocket, MessageCircle, HandCoins } from 'lucide-react';
 import { Logo } from './Logo';
 import { Clock } from './components/ui/Clock';
 import { NotificationBell } from './components/layout/NotificationBell';
@@ -27,7 +27,7 @@ import { recordScreenVisit, getMostUsedScreens, getDefaultStartScreen, setDefaul
 import type { Session } from '@supabase/supabase-js';
 
 // Pantallas internas válidas para deep-linking (?screen=). 'scanner' se excluye por no tener renderer propio.
-const VALID_SCREENS: Screen[] = ['hoy', 'crecer', 'home', 'telegram_bot', 'whatsapp', 'notificaciones', 'clients', 'declaraciones', 'bucle', 'tasks', 'reports', 'settings', 'cobranza', 'calendar', 'web_orders', 'audit_log', 'sri_facturacion', 'migracion_zifact', 'firmas', 'facturadores', 'cotizaciones', 'caja_chica', 'crm_pipeline'];
+const VALID_SCREENS: Screen[] = ['hoy', 'crecer', 'home', 'telegram_bot', 'whatsapp', 'notificaciones', 'clients', 'declaraciones', 'bucle', 'tasks', 'reports', 'settings', 'cobranza', 'calendar', 'web_orders', 'audit_log', 'sri_facturacion', 'migracion_zifact', 'firmas', 'facturadores', 'cotizaciones', 'caja_chica', 'crm_pipeline', 'devoluciones_iva'];
 
 // Lazy-loaded heavy modules & admin screens
 const CrecerScreen = React.lazy(() => import('./screens/CrecerScreen').then(m => ({ default: m.CrecerScreen })));
@@ -50,6 +50,7 @@ import { entrarAlSriSinDeclarar, publicarEstadoMes } from './services/extensionB
 const AuditLogScreen = React.lazy(() => import('./screens/AuditLogScreen').then(m => ({ default: m.AuditLogScreen })));
 const FacturacionSriScreen = React.lazy(() => import('./screens/FacturacionSriScreen').then(m => ({ default: m.FacturacionSriScreen })));
 const FirmasScreen = React.lazy(() => import('./screens/FirmasScreen').then(m => ({ default: m.FirmasScreen })));
+const DevolucionesIvaScreen = React.lazy(() => import('./screens/DevolucionesIvaScreen'));
 const FacturadoresScreen = React.lazy(() => import('./screens/FacturadoresScreen').then(m => ({ default: m.FacturadoresScreen })));
 const CotizacionesScreen = React.lazy(() => import('./screens/CotizacionesScreen').then(m => ({ default: m.CotizacionesScreen })));
 const CajaChicaScreen = React.lazy(() => import('./screens/CajaChicaScreen').then(m => ({ default: m.CajaChicaScreen })));
@@ -764,6 +765,7 @@ const [appState, setAppState] = useState<AppState>(() => {
         />
       );
       case 'firmas': return <FirmasScreen navigate={navigate} />;
+      case 'devoluciones_iva': return <DevolucionesIvaScreen navigate={navigate} />;
       case 'facturadores': {
         const term = (window as any).__TEMP_FACTURADORES_SEARCH__ || '';
         delete (window as any).__TEMP_FACTURADORES_SEARCH__;
@@ -796,6 +798,7 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'clients', icon: Users, label: 'Directorio Clientes' },
     { screen: 'firmas', icon: KeyRound, label: 'Firmas Electrónicas' },
     { screen: 'crm_pipeline', icon: Kanban, label: 'CRM Embudo' },
+    { screen: 'devoluciones_iva', icon: HandCoins, label: 'Devolución IVA (3ª edad/discapacidad)' },
     { screen: 'facturadores', icon: ShoppingBag, label: 'Ventas: Facturadores & Llenado' },
     { screen: 'cotizaciones', icon: FileSpreadsheet, label: 'Cotizaciones de venta' },
     { screen: 'caja_chica', icon: Wallet, label: 'Caja Chica TPV' },

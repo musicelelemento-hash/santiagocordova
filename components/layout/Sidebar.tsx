@@ -42,7 +42,7 @@ export const NAV_GROUPS: { label: string; screens: string[] }[] = [
     { label: 'Lo esencial', screens: ['hoy', 'bucle', 'declaraciones', 'clients', 'cobranza', 'whatsapp', 'notificaciones', 'tasks', 'firmas', 'mas_herramientas'] },
     { label: 'Facturación SC (interna)', screens: ['sri_facturacion', 'caja_chica'] },
     { label: 'Ventas & Servicios', screens: ['facturadores', 'cotizaciones'] },
-    { label: 'Operaciones Tributarias', screens: ['home'] },
+    { label: 'Operaciones Tributarias', screens: ['devoluciones_iva', 'home'] },
     { label: 'Clientes nuevos', screens: ['crm_pipeline', 'web_orders'] },
     { label: 'Sistema & Auditoría', screens: ['reports', 'migracion_zifact', 'audit_log', 'settings', 'services'] },
 ];
@@ -64,6 +64,7 @@ const NAV_TITLES: Record<string, string> = {
     cotizaciones: 'Cotizaciones de venta',
     home: 'Panel avanzado con métricas y análisis',
     crm_pipeline: 'Embudo de clientes nuevos',
+    devoluciones_iva: 'Devolución de IVA: tercera edad y personas con discapacidad',
     web_orders: 'Tienda web y órdenes',
     reports: 'Reportes y analítica',
     audit_log: 'Registro de auditoría',

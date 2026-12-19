@@ -1,5 +1,5 @@
 
-export type Screen = 'hoy' | 'crecer' | 'home' | 'clients' | 'declaraciones' | 'bucle' | 'tasks' | 'reports' | 'settings' | 'cobranza' | 'calendar' | 'web_orders' | 'scanner' | 'audit_log' | 'sri_facturacion' | 'migracion_zifact' | 'services' | 'firmas' | 'facturadores' | 'cotizaciones' | 'caja_chica' | 'crm_pipeline' | 'telegram_bot' | 'whatsapp' | 'notificaciones';
+export type Screen = 'hoy' | 'crecer' | 'home' | 'clients' | 'declaraciones' | 'bucle' | 'tasks' | 'reports' | 'settings' | 'cobranza' | 'calendar' | 'web_orders' | 'scanner' | 'audit_log' | 'sri_facturacion' | 'migracion_zifact' | 'services' | 'firmas' | 'facturadores' | 'cotizaciones' | 'caja_chica' | 'crm_pipeline' | 'telegram_bot' | 'whatsapp' | 'notificaciones' | 'devoluciones_iva';
 export type Theme = 'light' | 'dark';
 
 export interface AuditLog {
