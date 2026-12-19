@@ -2,6 +2,36 @@ import { supabase } from './supabase';
 import { Client, TaxRegime, RentaCategory, DeclarationStatus } from '../types/client';
 import { Task, TaskStatus } from '../types/task';
 import { AuditLog } from '../types';
+import { UnifiedStorageService } from './unifiedStorageService';
+import { R2StorageService } from './r2StorageService';
+
+/**
+ * ⚡ 19-dic-2026 · Antes de guardar, si un `proof_file`/`vault` trae el PDF en
+ * base64 (no URL), se sube a Cloudflare R2 y se guarda sólo la URL con
+ * `content: null`. Así la base deja de engordar (base64) y el egress de
+ * Supabase no se dispara.
+ */
+async function offloadBase64AR2(files: any[], categoria: 'declaraciones' | 'documentos'): Promise<any[]> {
+    return Promise.all(files.map(async (f: any) => {
+        if (!f || typeof f !== 'object') return f;
+        const c = f.content;
+        const esBase64 = typeof c === 'string' && c.length > 1000 && !c.startsWith('__SPLIT__') && !c.startsWith('data:image');
+        if (!f.url && esBase64 && R2StorageService.isConfigured()) {
+            try {
+                const payload = c.startsWith('data:') ? c : `data:${f.type === 'pdf' ? 'application/pdf' : 'application/octet-stream'};base64,${c}`;
+                const subido = await UnifiedStorageService.uploadFile(payload, f.name || 'documento.pdf', categoria, f.metadata);
+                if (subido?.url) {
+                    return { ...f, url: subido.url, bucketPath: subido.bucketPath, content: null };
+                }
+            } catch (e) {
+                console.warn('[clients] no se pudo subir base64 a R2; se guarda tal cual:', e);
+            }
+        }
+        // Si ya tiene URL, no se guarda el base64 (es lo que pesa)
+        if (f.url && typeof c === 'string') return { ...f, content: null };
+        return f;
+    }));
+}
 
 /**
  * Columnas REALES de `public.clients`, verificadas una por una contra el
@@ -220,6 +250,18 @@ export const SupabaseService = {
 
     const clientToMap = { ...client, declarations: mergedDeclarations };
     const mappedClient = sanitizeClientPayload(this.mapClientToDb(clientToMap), `guardando ${client.ruc || client.id}`);
+
+    // ⚡ 19-dic-2026: sacar el base64 de los PDFs a R2 antes de guardar (sólo URL).
+    try {
+        const histOff = await offloadBase64AR2(Array.isArray(mappedClient.declaration_history) ? mappedClient.declaration_history : [], 'declaraciones');
+        mappedClient.declaration_history = (histOff as any[]).map((d: any) =>
+            d && d.proof_file ? { ...d, proof_file: d.proof_file.url ? { ...d.proof_file, content: null } : d.proof_file } : d
+        );
+        const vaultOff = await offloadBase64AR2(Array.isArray(mappedClient.vault) ? mappedClient.vault : [], 'documentos');
+        mappedClient.vault = (vaultOff as any[]).map((f: any) => (f && f.url ? { ...f, content: null } : f));
+    } catch (e) {
+        console.warn('[clients] offload base64→R2 falló (se guarda lo que había):', e);
+    }
 
     // ⚡ 19-dic-2026 · Con la carga liviana, `client.vault`/`declaration_history` pueden
     // venir vacíos (no se pidieron). NUNCA pisar en la base lo que ya existe:

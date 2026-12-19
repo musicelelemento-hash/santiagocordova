@@ -1083,8 +1083,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       // ── FASE 2: Sincronización con la nube (background) ──────
       // Esto NO bloquea la UI — el usuario ya puede trabajar
+      //
+      // ⚡ 19-dic-2026 · EGRESS: si la lista ya está en IndexedDB y se refrescó
+      // hace poco (6 min), no se vuelve a bajar de Supabase en cada apertura
+      // de la web (ahorro de egress en el plan Free). Se refresca si: no hay
+      // datos locales, pasó la ventana, o el usuario pulsa Sync manual.
+      const CACHE_KEY = 'sc_clients_cloud_refresh_at';
+      const CACHE_MS = 6 * 60 * 1000;
       const cloudRefresh = async () => {
         try {
+          let ultimo = 0;
+          try { ultimo = parseInt(localStorage.getItem(CACHE_KEY) || '0', 10) || 0; } catch { /* sin storage */ }
+          if (localData && Date.now() - ultimo < CACHE_MS) {
+            console.log(`⚡ Cloud refresh omitido (hace ${Math.round((Date.now() - ultimo) / 1000)}s < 6 min; datos locales frescos).`);
+            return;
+          }
           const t1 = performance.now();
           
           // Audit logs en paralelo con datos de clientes y tareas
@@ -1268,6 +1281,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             // Sin datos locales ni en la nube: lista vacía y aviso (nunca clientes de ejemplo).
             set({ clients: [], isLoaded: true, sinClientesDeLaNube: true });
           }
+          // ⚡ 19-dic: marcar la hora del último refresco bueno (para no repetir en cada apertura).
+          try { localStorage.setItem(CACHE_KEY, String(Date.now())); } catch { /* sin storage */ }
         } catch (cloudErr) {
           console.warn("⚠️ Cloud Fetch failed, using local data:", cloudErr);
         }

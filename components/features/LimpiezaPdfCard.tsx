@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Trash2, HardDrive, RefreshCw, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Trash2, HardDrive, RefreshCw, CheckCircle2, AlertTriangle, UploadCloud } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { simularLimpiezaPdf, aplicarLimpiezaPdf, type ResumenLimpieza } from '../../services/retentionPdfService';
+import { simularMigracionPdfR2, aplicarMigracionPdfR2, type ResumenMigracion } from '../../services/migracionPdfR2';
 
 /**
  * Limpieza de PDFs de declaraciones (19-dic-2026).
@@ -19,8 +20,41 @@ export const LimpiezaPdfCard: React.FC = () => {
     const [aplicando, setAplicando] = useState(false);
     const [simulacion, setSimulacion] = useState<ResumenLimpieza | null>(null);
     const [resultado, setResultado] = useState<ResumenLimpieza | null>(null);
+    const [simMig, setSimMig] = useState<ResumenMigracion | null>(null);
+    const [resMig, setResMig] = useState<ResumenMigracion | null>(null);
+    const [migrando, setMigrando] = useState(false);
 
     const formatear = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+
+    const simularMigracion = async () => {
+        setMigrando(true);
+        setResMig(null);
+        try {
+            const r = await simularMigracionPdfR2();
+            setSimMig(r);
+            if (!r.r2Disponible) toast.error('R2 no está configurado: no se puede migrar.');
+            else if (r.archivosMigrados === 0) toast.info('No hay PDFs en base64 que migrar a R2.');
+        } catch (e: any) {
+            toast.error(`No se pudo simular la migración: ${e?.message || 'error'}`);
+        } finally {
+            setMigrando(false);
+        }
+    };
+
+    const aplicarMigracion = async () => {
+        if (!window.confirm('Se subirán los PDFs en base64 a Cloudflare R2 y se dejará su URL en la base (content: null). ¿Continuar?')) return;
+        setMigrando(true);
+        try {
+            const r = await aplicarMigracionPdfR2();
+            setResMig(r);
+            setSimMig(null);
+            toast.success(`Migración lista: ${r.archivosMigrados} archivos a R2, ~${formatear(r.bytesLiberados)} liberados de Supabase.`);
+        } catch (e: any) {
+            toast.error(`No se pudo migrar: ${e?.message || 'error'}`);
+        } finally {
+            setMigrando(false);
+        }
+    };
 
     const simular = async () => {
         setSimulando(true);
@@ -111,6 +145,50 @@ export const LimpiezaPdfCard: React.FC = () => {
                 >
                     {aplicando ? <RefreshCw size={13} className="animate-spin" /> : <Trash2 size={13} />} Aplicar limpieza
                 </button>
+            </div>
+
+            <div className="mt-4 border-t border-slate-200 dark:border-foreground/10 pt-4">
+                <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-300"><UploadCloud size={16} /></span>
+                    <div>
+                        <h3 className={titulo}>Migrar PDFs (base64) → Cloudflare R2</h3>
+                        <p className="text-[11px] text-on-surface-variant mt-0.5">
+                            Sube los PDFs embebidos en la base a R2 y deja su URL (content: null). R2 no cobra egress.
+                        </p>
+                    </div>
+                </div>
+                {simMig && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-on-surface">
+                        <span>Clientes: <strong className="font-mono">{simMig.clientesRevisados}</strong></span>
+                        <span>Archivos: <strong className="font-mono text-sky-600 dark:text-sky-300">{simMig.archivosMigrados}</strong></span>
+                        <span>Liberar: <strong className="font-mono text-emerald-600 dark:text-emerald-300">{formatear(simMig.bytesLiberados)}</strong></span>
+                        {!simMig.r2Disponible && <strong className="text-rose-500">R2 no configurado</strong>}
+                    </div>
+                )}
+                {resMig && (
+                    <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-[11px] text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 size={15} /> Migrados <strong>{resMig.archivosMigrados}</strong> archivos · ~<strong>{formatear(resMig.bytesLiberados)}</strong> liberados
+                        {resMig.fallidos > 0 && <> · <strong>{resMig.fallidos}</strong> fallidos</>}
+                    </div>
+                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={simularMigracion}
+                        disabled={migrando}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-foreground/10 px-3 py-2 text-[11px] font-bold text-on-surface hover:bg-foreground/5 disabled:opacity-50"
+                    >
+                        {migrando ? <RefreshCw size={13} className="animate-spin" /> : <AlertTriangle size={13} />} Simular migración
+                    </button>
+                    <button
+                        type="button"
+                        onClick={aplicarMigracion}
+                        disabled={migrando || !simMig || !simMig.r2Disponible || (simMig.archivosMigrados || 0) === 0}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2 text-[11px] font-black uppercase tracking-wider text-white hover:bg-sky-700 disabled:opacity-50"
+                    >
+                        {migrando ? <RefreshCw size={13} className="animate-spin" /> : <UploadCloud size={13} />} Migrar a R2
+                    </button>
+                </div>
             </div>
         </div>
     );
