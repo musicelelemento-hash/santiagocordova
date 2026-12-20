@@ -12,6 +12,8 @@ Pasaje, El Oro, Ecuador): página pública + panel interno (clientes, matriz SRI
 cobranza, facturación) + Baku (bot de Telegram en Render) + extensión Nueva Luz
 (otro repositorio). Meta de negocio: 3.000 clientes de IVA mensual.
 
+**Contexto/objetivo y redundancias a quitar: `docs/CONTEXTO_PROYECTO.md`** (20-dic-2026).
+
 ## Dónde está cada cosa
 | Tema | Archivos |
 |---|---|
