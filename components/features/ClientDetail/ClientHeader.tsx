@@ -7,6 +7,8 @@ import CompanyBadge from '../../ui/CompanyBadge';
 import { useAppStore } from '../../../store/useAppStore';
 import { useToast } from '../../../context/ToastContext';
 import { openClientInNewWindow } from '../../../utils/windowManager';
+import { estadoDelMes, ESTADO_MES_INFO } from '../../../services/complianceEngine';
+import { getPeriod } from '../../../services/sri';
 
 interface ClientHeaderProps {
     client: Client;
@@ -120,6 +122,14 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
     const [isEditingAlias, setIsEditingAlias] = useState(false);
     const currentAlias = client.taxProfile?.alias || client.tradeName || '';
     const [aliasInput, setAliasInput] = useState(currentAlias);
+
+    // 20-dic-2026 · Estado del mes (fuente única): pendiente → declarado → con PDF → avisado → pagado.
+    const estadoMes = (() => {
+        try {
+            const per = getPeriod(client, new Date());
+            return { info: ESTADO_MES_INFO[estadoDelMes(client, per).estado], periodo: per };
+        } catch { return null; }
+    })();
 
     const handleSaveAlias = async () => {
         try {
@@ -300,6 +310,21 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
                     <div className="space-y-2.5 w-full">
                         <div className="flex flex-wrap items-center justify-center gap-2">
                             <RegimeBadge regime={client.regime} />
+                            {estadoMes && estadoMes.info.color !== 'gray' && (
+                                <span
+                                    title={`Estado del período ${estadoMes.periodo} (único: declarado → PDF → avisado → pagado)`}
+                                    className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border flex items-center gap-1.5 shadow-sm ${
+                                        estadoMes.info.color === 'green' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                        : estadoMes.info.color === 'blue' ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30'
+                                        : estadoMes.info.color === 'yellow' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                        : estadoMes.info.color === 'orange' ? 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30'
+                                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                                    }`}
+                                >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                                    {estadoMes.info.label}
+                                </span>
+                            )}
                             
                             {/* SRI LIVE BADGE */}
                             <span className="px-3 py-1 rounded-full bg-[#00A896]/15 border border-[#00A896]/30 font-mono text-[10px] font-bold text-[#00A896] flex items-center gap-1.5 shadow-[0_0_8px_rgba(0,168,150,0.15)]">

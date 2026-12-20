@@ -859,3 +859,73 @@ export const getClientUndeclaredSummary = (client: Client, date: Date = new Date
     };
 };
 
+// ─────────────────────────────────────────────────────────
+// ESTADO DEL MES (20-dic-2026)
+// ─────────────────────────────────────────────────────────
+/**
+ * Estado ÚNICO de un cliente en un período: declarado → con PDF → avisado →
+ * pagado. Es LA fuente que debería usar Hoy / Declaraciones / Cobranza / Ficha
+ * (hoy cada pantalla calcula el suyo y por eso se contradicen).
+ *
+ * `periodo`: 'YYYY-MM' (mensual), 'YYYY-S1'/'YYYY-S2' (semestral) o 'YYYY' (anual).
+ */
+export type EstadoMes = 'sin_obligacion' | 'pendiente' | 'declarado_sin_pdf' | 'con_pdf' | 'avisado' | 'pagado';
+
+export interface EstadoDelMes {
+    estado: EstadoMes;
+    declarado: boolean;
+    conPdf: boolean;
+    avisado: boolean;
+    pagado: boolean;
+    /** hay obligación para ese cliente en ese período */
+    tieneObligacion: boolean;
+    /** la declaración encontrada, si existe */
+    declaration?: Declaration;
+}
+
+export const estadoDelMes = (
+    client: Client,
+    period: string,
+    opciones?: { esCredito?: boolean },
+): EstadoDelMes => {
+    const p = normalizeSemester(String(period || '').trim());
+    const obligaciones = getObligationsForPeriod(client, p);
+
+    // ¿Hay obligación? Para un período mensual el cliente puede ser semestral
+    // (no tendría IVA mensual) → sin obligación; igual que un Popular.
+    const tieneObligacion = obligaciones.length > 0;
+
+    let decl: Declaration | undefined;
+    for (const ob of obligaciones) {
+        const found = (client.declarations || []).find(d => periodsMatch(d.period, p));
+        if (found) { decl = found; break; }
+    }
+    if (!decl) decl = (client.declarations || []).find(d => periodsMatch(d.period, p));
+
+    const declarado = isDeclared(decl);
+    const conPdf = !!(decl?.proof_file && (decl.proof_file.url || (typeof decl.proof_file.content === 'string' && decl.proof_file.content.length > 0)));
+    const avisado = !!(decl?.isNotifiedWhatsApp || decl?.notifiedWhatsAppAt);
+    // Cobrar es aparte; el estado «pagado» aquí es el honorario (is_paid/status Pagada/cortesía)
+    const pagado = isPaid(decl, client) && !(opciones?.esCredito && false);
+
+    let estado: EstadoMes;
+    if (!tieneObligacion && !decl) estado = 'sin_obligacion';
+    else if (!declarado) estado = 'pendiente';
+    else if (!conPdf) estado = 'declarado_sin_pdf';
+    else if (!avisado) estado = 'con_pdf';
+    else if (!pagado) estado = 'avisado';
+    else estado = 'pagado';
+
+    return { estado, declarado, conPdf, avisado, pagado, tieneObligacion, declaration: decl };
+};
+
+/** Etiqueta y color para pintar el `estadoDelMes` de forma consistente. */
+export const ESTADO_MES_INFO: Record<EstadoMes, { label: string; color: string }> = {
+    sin_obligacion: { label: 'Sin obligación', color: 'gray' },
+    pendiente: { label: 'Pendiente declarar', color: 'red' },
+    declarado_sin_pdf: { label: 'Declarado, sin PDF', color: 'orange' },
+    con_pdf: { label: 'PDF listo, sin avisar', color: 'yellow' },
+    avisado: { label: 'Avisado, por cobrar', color: 'blue' },
+    pagado: { label: 'Completo (pagado)', color: 'green' },
+};
+
