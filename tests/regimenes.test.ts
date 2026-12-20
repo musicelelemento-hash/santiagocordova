@@ -3,6 +3,7 @@ import { TaxRegime } from '../types/client';
 import {
   regimenDelCliente, etiquetaRegimenCorta, etiquetaRegimenLarga,
   tieneIva, frecuenciaIva, debePasarAEmprendedor, REGIMENES,
+  obligacionesSegunRegimen, resumenObligaciones, esCompania,
 } from '../utils/regimenes';
 
 describe('Clasificación de regímenes (3 regímenes)', () => {
@@ -50,5 +51,46 @@ describe('Clasificación de regímenes (3 regímenes)', () => {
     expect(REGIMENES.popular.color).toBeTruthy();
     expect(REGIMENES.emprendedor.renta).toBe(true);
     expect(REGIMENES.general.descripcion).toContain('IVA');
+  });
+});
+
+describe('Obligaciones según régimen (20-dic-2026)', () => {
+  it('Negocio Popular: solo Renta anual (no declara IVA)', () => {
+    const obs = obligacionesSegunRegimen({ regime: TaxRegime.RimpeNegocioPopular, requiresDeclarations: true });
+    expect(obs.map(o => o.key)).toEqual(['RENTA']);
+    expect(resumenObligaciones({ regime: TaxRegime.RimpeNegocioPopular })).toContain('Renta anual');
+  });
+
+  it('Emprendedor: IVA semestral + Renta anual', () => {
+    const obs = obligacionesSegunRegimen({ regime: TaxRegime.RimpeEmprendedor, requiresDeclarations: true });
+    expect(obs.map(o => o.key)).toEqual(['IVA_SEMESTRAL', 'RENTA']);
+  });
+
+  it('General: IVA mensual + Renta; con ivaFrequency semestral cambia', () => {
+    expect(obligacionesSegunRegimen({ regime: TaxRegime.General, requiresDeclarations: true }).map(o => o.key)).toEqual(['IVA_MENSUAL', 'RENTA']);
+    expect(obligacionesSegunRegimen({ regime: TaxRegime.General, requiresDeclarations: true, taxProfile: { ivaFrequency: 'Semestral' } }).map(o => o.key)).toEqual(['IVA_SEMESTRAL', 'RENTA']);
+  });
+
+  it('cliente solo_plan / sin declaraciones no lleva IVA ni Renta', () => {
+    expect(obligacionesSegunRegimen({ regime: TaxRegime.General, clientType: 'solo_plan' })).toEqual([]);
+    expect(obligacionesSegunRegimen({ regime: TaxRegime.General, requiresDeclarations: false })).toEqual([]);
+  });
+
+  it('extras: ICE, PVP, gastos, devolución y compañía', () => {
+    const obs = obligacionesSegunRegimen({
+      regime: TaxRegime.General, requiresDeclarations: true,
+      taxProfile: { requiresIce: true, requiresAnexoPvp: true, requiresAnexosGastos: true, hasActiveDevolucionIva: true },
+      ruc: '0790123456001',
+    });
+    const keys = obs.map(o => o.key);
+    expect(keys).toContain('ICE'); expect(keys).toContain('ANEXO_ICE');
+    expect(keys).toContain('ANEXO_PVP'); expect(keys).toContain('ANEXO_GASTOS');
+    expect(keys).toContain('DEVOLUCION_IVA'); expect(keys).toContain('ATS'); expect(keys).toContain('SCVS'); expect(keys).toContain('EEFF');
+  });
+
+  it('esCompania por RUC (3.ª cifra 9) o por company', () => {
+    expect(esCompania({ ruc: '0790123456001' })).toBe(true);
+    expect(esCompania({ ruc: '0701234567001' })).toBe(false);
+    expect(esCompania({ company: {} })).toBe(true);
   });
 });

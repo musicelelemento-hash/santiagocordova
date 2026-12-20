@@ -24,6 +24,7 @@ import { SriKeyVerifiedChip } from '../SriKeyVerifiedChip';
 import { FirmaPendienteChip } from '../FirmaPendienteChip';
 import { LoginAuditChip } from '../LoginAuditChip';
 import AtsQuickDownload from '../../AtsQuickDownload';
+import { regimenDelCliente, obligacionesSegunRegimen, esCompania } from '../../../../utils/regimenes';
 
 interface ProfileTabProps {
     client: Client;
@@ -57,41 +58,43 @@ interface ProfileTabProps {
     debtBreakdown?: { period: string; amount: number; status: string }[];
 }
 
-// ── Badge de régimen con su descripción ─────────────────────────
+// ── Badge de régimen con su descripción y obligaciones (20-dic-2026: clasificación central) ──
 const RegimeInfoPanel = ({ client }: { client: Client }) => {
-    const esSociedad = client.entity_type === 'sociedad' || String(client.ruc || '').replace(/\D/g, '')[2] === '9';
-    const isNegocioPopular = client.regime === TaxRegime.RimpeNegocioPopular;
-    const isEmprendedor = client.regime === TaxRegime.RimpeEmprendedor;
-    const isGeneral = client.regime === TaxRegime.General;
-    const freq = client.taxProfile?.ivaFrequency || 'Mensual';
+    const esSociedad = esCompania(client) || client.entity_type === 'sociedad';
+    const info = regimenDelCliente(client);
+    const obligaciones = obligacionesSegunRegimen(client);
 
-    let icon = <BadgePercent size={18} strokeWidth={1.5} />;
-    let title = 'Régimen General';
-    let description = `Declaración IVA ${freq} · Renta anual si supera $14,000`;
-    let chipCls = 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300';
+    const icon = info.key === 'popular'
+        ? <FileText size={18} strokeWidth={1.5} />
+        : info.key === 'emprendedor'
+            ? <Activity size={18} strokeWidth={1.5} />
+            : <BadgePercent size={18} strokeWidth={1.5} />;
 
-    if (isNegocioPopular) {
-        icon = <FileText size={18} strokeWidth={1.5} />;
-        title = 'RIMPE Negocio Popular';
-        description = 'Una sola declaración anual · Impuesto a la Renta RIMPE · Sin IVA';
-        chipCls = 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400';
-    } else if (isEmprendedor) {
-        icon = <Activity size={18} strokeWidth={1.5} />;
-        title = 'RIMPE Emprendedor';
-        description = 'Declaración semestral · Impuesto a la Renta anual';
-        chipCls = 'bg-blue-50 text-blue-700 dark:bg-primary/10 dark:text-primary-low';
-    }
+    const chipCls = info.key === 'popular'
+        ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
+        : info.key === 'emprendedor'
+            ? 'bg-blue-50 text-blue-700 dark:bg-primary/10 dark:text-primary-low'
+            : 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300';
 
     return (
         <div className={`flex items-start gap-4 px-5 py-4 rounded-2xl border border-slate-100 dark:border-white/10 ${chipCls} bg-opacity-50`}>
             <div className="mt-0.5 flex-shrink-0">{icon}</div>
-            <div>
-                <p className="text-xs font-bold">
-            {esSociedad ? 'Sociedad' : 'Persona natural'} · {title}
-        </p>
-                <p className="text-[11px] opacity-75 mt-0.5 leading-relaxed">
-            {esSociedad ? 'Obligaciones: IVA mensual, ATS mensual, 1021 Renta, REBEFICS y ADI (anuales).' : description}
-        </p>
+            <div className="min-w-0">
+                <p className="text-xs font-bold flex flex-wrap items-center gap-2">
+                    {esSociedad ? 'Sociedad' : 'Persona natural'} · {info.larga}
+                    {esSociedad && <span className="rounded-full border border-violet-500/30 bg-violet-500/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300">Compañía</span>}
+                </p>
+                <p className="text-[11px] opacity-75 mt-0.5 leading-relaxed">{info.descripcion}</p>
+                {obligaciones.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                        {obligaciones.map(o => (
+                            <span key={o.key} title={o.motivo} className="inline-flex items-center gap-1 rounded-full border border-current/20 bg-white/50 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider dark:bg-white/5">
+                                {o.label}
+                                <span className="font-normal normal-case opacity-70">· {o.periodo}</span>
+                            </span>
+                        ))}
+                    </div>
+                )}
             </div>
         </div>
     );

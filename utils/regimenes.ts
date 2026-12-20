@@ -134,3 +134,97 @@ export function esCompania(client: { company?: unknown; ruc?: string } | null | 
     const ruc = String(client.ruc || '').replace(/\D/g, '');
     return ruc.length >= 3 && ruc.charAt(2) === '9';
 }
+
+/** Catálogo de obligaciones que puede tener un cliente (20-dic-2026). */
+export type ObligacionKey = 'IVA_MENSUAL' | 'IVA_SEMESTRAL' | 'RENTA' | 'ICE' | 'ANEXO_ICE' | 'ANEXO_PVP' | 'ANEXO_GASTOS' | 'DEVOLUCION_IVA' | 'ATS' | 'SCVS' | 'EEFF';
+
+export interface ObligacionInfo {
+    key: ObligacionKey;
+    label: string;
+    /** cómo se llama la frecuencia o período */
+    periodo: string;
+    /** por qué le toca (régimen o extra activado) */
+    motivo: string;
+}
+
+export interface TaxProfileLite {
+    ivaFrequency?: string;
+    requiresAnnualRenta?: boolean;
+    requiresIce?: boolean;
+    requiresAnexoPvp?: boolean;
+    requiresAnexosGastos?: boolean;
+    hasActiveDevolucionIva?: boolean;
+    hasActiveElderlyDevolucionIva?: boolean;
+}
+
+export interface ClienteParaObligaciones {
+    regime?: unknown;
+    ruc?: string;
+    company?: unknown;
+    taxProfile?: TaxProfileLite;
+    requiresDeclarations?: boolean;
+    clientType?: string;
+}
+
+/**
+ * 20-dic-2026 · Qué obligaciones le tocan a un cliente **según su régimen**
+ * (la pregunta que el usuario quiere resolver de un vistazo).
+ *
+ * Base por régimen (si el cliente declara):
+ *   · RIMPE Negocio Popular → Renta Anual (no declara IVA)
+ *   · RIMPE Emprendedor     → IVA Semestral + Renta Anual
+ *   · Régimen General       → IVA Mensual (o Semestral si su ivaFrequency lo dice) + Renta Anual
+ * Extras que se suman si están activos en su taxProfile: ICE (+anexo),
+ * Anexo PVP, Anexo de Gastos Personales, Devolución de IVA, ATS (si es sociedad),
+ * el paquete de compañía (SCVS + EEFF).
+ *
+ * No inventa: si el cliente NO declara (solo_plan / requiresDeclarations false),
+ * devuelve sólo lo que tenga explícitamente activo.
+ */
+export function obligacionesSegunRegimen(client: ClienteParaObligaciones | null | undefined): ObligacionInfo[] {
+    if (!client) return [];
+    const out: ObligacionInfo[] = [];
+    const declara = client.requiresDeclarations !== false && client.clientType !== 'solo_plan';
+    const info = regimenDelCliente({ regime: client.regime });
+    const tp = client.taxProfile || {};
+
+    if (declara) {
+        if (info.key === 'popular') {
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual (1 vez al año)', motivo: 'RIMPE Negocio Popular: solo Renta anual (no declara IVA).' });
+        } else if (info.key === 'emprendedor') {
+            out.push({ key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: 'RIMPE Emprendedor: IVA cada semestre.' });
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual', motivo: 'RIMPE Emprendedor: Renta anual (cálculo propio).' });
+        } else {
+            const semestral = tp.ivaFrequency === 'Semestral';
+            out.push(semestral
+                ? { key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: 'Régimen General sin IVA mensual: IVA semestral.' }
+                : { key: 'IVA_MENSUAL', label: 'IVA mensual', periodo: 'Cada mes', motivo: 'Régimen General: IVA mensual (o semestral si no grava según actividad).' });
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual', motivo: 'Régimen General: Renta anual.' });
+        }
+    }
+
+    // Extras (si están activos en el taxProfile)
+    if (tp.requiresIce) {
+        out.push({ key: 'ICE', label: 'ICE mensual', periodo: 'Mensual', motivo: 'El cliente tiene ICE activado.' });
+        out.push({ key: 'ANEXO_ICE', label: 'Anexo ICE', periodo: 'Mensual', motivo: 'Anexo del ICE.' });
+    }
+    if (tp.requiresAnexoPvp) out.push({ key: 'ANEXO_PVP', label: 'Anexo PVP', periodo: 'Anual (enero)', motivo: 'Anexo PVP activado.' });
+    if (tp.requiresAnexosGastos) out.push({ key: 'ANEXO_GASTOS', label: 'Anexo de gastos personales', periodo: 'Anual (febrero)', motivo: 'Gastos personales activado.' });
+    if (tp.hasActiveDevolucionIva || tp.hasActiveElderlyDevolucionIva) {
+        out.push({ key: 'DEVOLUCION_IVA', label: 'Devolución de IVA', periodo: 'Mensual (según caso)', motivo: 'Tiene devolución de IVA activada.' });
+    }
+    if (esCompania(client)) {
+        out.push({ key: 'ATS', label: 'ATS', periodo: 'Mensual', motivo: 'Es compañía: Anexo Transaccional.' });
+        out.push({ key: 'SCVS', label: 'Obligaciones SCVS', periodo: 'Anual', motivo: 'Compañía: Superintendencia de Compañías.' });
+        out.push({ key: 'EEFF', label: 'Estados financieros (NIIF)', periodo: 'Anual', motivo: 'Compañía: estados financieros.' });
+    }
+
+    return out;
+}
+
+/** Resumen corto para chips: «IVA semestral · Renta anual · ATS…» */
+export function resumenObligaciones(client: ClienteParaObligaciones | null | undefined): string {
+    const obs = obligacionesSegunRegimen(client);
+    if (obs.length === 0) return 'Sin obligaciones declaradas';
+    return obs.map(o => o.label).join(' · ');
+}

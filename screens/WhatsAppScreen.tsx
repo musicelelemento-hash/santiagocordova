@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -1955,6 +1956,15 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           >
             <Wallet className="h-3.5 w-3.5" />
             Avisos de Pago ({conteos.pagosPendientes})
+          </button>
+          {/* 20-dic-2026: la bandeja/teléfonos (antes menú Notificaciones aparte) se abre desde aquí */}
+          <button
+            onClick={() => navigate('notificaciones')}
+            title="Bandeja de avisos, por período y teléfonos (menú Notificaciones)"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-2 text-xs font-bold text-slate-300"
+          >
+            <Bell className="h-3.5 w-3.5" />
+            Bandeja y teléfonos →
           </button>
         </div>
 

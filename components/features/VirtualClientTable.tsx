@@ -8,6 +8,8 @@ import { TaxFrequency, getClientDebtSummary } from '../../services/complianceEng
 import { isPast, differenceInHours } from 'date-fns';
 import * as LucideIcons from 'lucide-react';
 import { openClientInNewWindow } from '../../utils/windowManager';
+import { RegimenBadge } from '../ui/RegimenBadge';
+import { resumenObligaciones } from '../../utils/regimenes';
 
 interface VirtualClientTableProps {
     clients: Client[];
@@ -199,10 +201,8 @@ const TableRow = memo(({ index, style, clients, serviceFees, onView, onQuickActi
 
                     <div className="w-1 h-1 rounded-full bg-outline-variant/50"></div>
                     
-                    {/* Régimen */}
-                    <span className="text-[9px] font-bold text-primary/80 uppercase tracking-[0.15em] font-premium px-2 py-0.5 rounded-md bg-primary/5 border border-primary/10">
-                        {client.regime || 'General'}
-                    </span>
+                    {/* Régimen (20-dic-2026: badge central + obligaciones en tooltip) */}
+                    <RegimenBadge client={client} compacto title={resumenObligaciones(client)} />
 
                     {/* Clave SRI con copia de 1 clic */}
                     {client.sriPassword && (

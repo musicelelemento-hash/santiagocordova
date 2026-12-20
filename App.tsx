@@ -813,7 +813,9 @@ const [appState, setAppState] = useState<AppState>(() => {
     { screen: 'migracion_zifact', icon: ArrowRightLeft, label: 'Conversor Excel', onClick: () => navigate('migracion_zifact') },
     { screen: 'landing', icon: Globe, label: 'Sitio Público' },
   ] as any[]);
-  const MENU_ESENCIAL = ['hoy', 'bucle', 'declaraciones', 'clients', 'cobranza', 'whatsapp', 'notificaciones', 'tasks', 'firmas'];
+  // 20-dic-2026 · Limpieza: «Notificaciones» se abre desde WhatsApp (botón
+  // «Bandeja y teléfonos →») — sigue en Más herramientas, no en el menú simple.
+  const MENU_ESENCIAL = ['hoy', 'bucle', 'declaraciones', 'clients', 'cobranza', 'whatsapp', 'tasks', 'firmas'];
   const navItems = ([
     ...(menuCompleto ? todosLosItems : todosLosItems.filter(i => MENU_ESENCIAL.includes(i.screen))),
     { screen: 'mas_herramientas', icon: MoreHorizontal, label: menuCompleto ? 'Menú simple' : `Más herramientas (${todosLosItems.length - MENU_ESENCIAL.length})` },
