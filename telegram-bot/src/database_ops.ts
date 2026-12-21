@@ -2862,6 +2862,49 @@ export async function recordCajaChicaMovement(params: {
 }
 
 /**
+ * Clientes con pase a IVA **mensual** en los próximos días (o ya pasados)
+ * — 21-dic-2026. Lee `tax_profile.ivaCambioMensualDesde` (YYYY-MM-DD) de una
+ * consulta ligera y devuelve los que caen en `dias` (por defecto 30) o ya
+ * llegaron (dias <= 0), con los días restantes. Mutable en la web: ficha →
+ * Configuración → «Pasa a IVA mensual desde».
+ */
+export interface CambioMensualCliente {
+    ruc: string;
+    name: string;
+    desde: string;   // YYYY-MM-DD
+    dias: number;    // negativo = ya pasó (ya es mensual)
+}
+
+export function cambiosMensualesProximos(
+    clientes: Array<{ ruc?: string; name?: string; tax_profile?: { ivaCambioMensualDesde?: string | null } | null }>,
+    dias = 30,
+    hoy: Date = new Date(),
+): CambioMensualCliente[] {
+    const hoyUtc = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+    const out: CambioMensualCliente[] = [];
+    for (const c of clientes || []) {
+        const desde = String(c?.tax_profile?.ivaCambioMensualDesde || '').trim();
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(desde);
+        if (!m) continue;
+        const cambio = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        const rest = Math.round((cambio - hoyUtc) / 86400000);
+        // ya pasó hace poco (hasta 30 días) o cae en los próximos `dias`
+        if (rest <= dias && rest >= -dias) out.push({ ruc: String(c.ruc || ''), name: String(c.name || ''), desde, dias: rest });
+    }
+    return out.sort((a, b) => a.dias - b.dias);
+}
+
+export async function getCambiosAMensualProximos(dias = 30, hoy: Date = new Date()): Promise<CambioMensualCliente[]> {
+    try {
+        const raw = await findClients('', 'ruc,name,tax_profile');
+        return cambiosMensualesProximos(raw || [], dias, hoy);
+    } catch (e) {
+        console.warn('⚠️ [CAMBIO-MENSUAL] no se pudo leer tax_profile:', (e as Error)?.message);
+        return [];
+    }
+}
+
+/**
  * Devolución de IVA (tercera edad y discapacidad) — 21-dic-2026.
  *
  * Antes leía TODOS los clientes con `findClients('', '*')` (todas las columnas

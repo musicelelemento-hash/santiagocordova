@@ -1,7 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { cargarCierre, type Cierre, type FilaCierre } from './cierre';
 import { calcularVencimiento, hoyEnEcuador, textoFecha } from './vencimientos';
-import { getSignaturesVaultList, datosReporteDiario, getDevolucionesIvaList, devolucionesPorTocar } from './database_ops';
+import { getSignaturesVaultList, datosReporteDiario, getDevolucionesIvaList, devolucionesPorTocar, getCambiosAMensualProximos } from './database_ops';
 import { lineasDeDatos, bloqueEstado, type DatosReporte } from './reporte_diario';
 import { supabase } from './supabase';
 import { listarPendientes, pendientesDeHoy, textoCuando, type FilaPendiente } from './pendientes';
@@ -53,6 +53,8 @@ export interface Parte {
     firmas: FirmaPorVencer[];
     /** 21-dic-2026 · Devolución de IVA (3ª edad/discapacidad) con trámite por tocar (≤30 días). */
     devoluciones?: Array<{ nombre: string; documento: string; dias: number }>;
+    /** 21-dic-2026 · Clientes que pasan a IVA mensual en los próximos 30 días (o ya). */
+    cambiosMensuales?: Array<{ name: string; ruc: string; desde: string; dias: number }>;
     conFeriados: boolean;
     /** Datos del reporte diario (claves, fichas, estado). 23-nov-2026: el parte
      *  reemplaza al reporte de las 03:30, así llega UN solo mensaje por la mañana. */
@@ -170,6 +172,9 @@ export function textoParte(p: Parte, hoy: Date): string {
     if (p.devoluciones && p.devoluciones.length) {
         bloques.push(`👴 <b>Devolución de IVA por tocar (${p.devoluciones.length})</b>\n${lista(p.devoluciones.map((d) => `${esc(d.nombre)} · ${d.dias < 0 ? `vencido ${Math.abs(d.dias)}d` : d.dias === 0 ? 'hoy' : `en ${d.dias}d`}`))}`);
     }
+    if (p.cambiosMensuales && p.cambiosMensuales.length) {
+        bloques.push(`📅 <b>Pase a IVA mensual (${p.cambiosMensuales.length})</b>\n${lista(p.cambiosMensuales.map((c) => `${esc(c.name)} · ${c.dias < 0 ? `ya es mensual (desde ${c.desde})` : c.dias === 0 ? 'desde HOY' : `en ${c.dias}d (${c.desde})`}`))}`);
+    }
 
     if (p.misPendientes && p.misPendientes.length) {
         bloques.splice(1, 0, `📝 <b>Tus pendientes de hoy (${p.misPendientes.length})</b>\n${lista(p.misPendientes.map((t) => `${esc(t.title)} · ${esc(textoCuando(t.due_date))}`))}`);
@@ -221,11 +226,12 @@ export function botonesParte(p: Parte): InlineKeyboard {
 /** Carga datos frescos y arma el parte de hoy (hora de Ecuador). */
 export async function prepararParte(): Promise<{ parte: Parte; hoy: Date }> {
     const hoy = hoyEnEcuador();
-    const [cierre, firmas, erroresWeb, mios, reporte, devs] = await Promise.all([
+    const [cierre, firmas, erroresWeb, mios, reporte, devs, cambios] = await Promise.all([
         cargarCierre(true), getSignaturesVaultList(), cargarErroresWeb(),
         listarPendientes().catch(() => [] as FilaPendiente[]),
         datosReporteDiario().catch(() => null),
         getDevolucionesIvaList().catch(() => ({ total: 0, clients: [], beneficiarios: [] })),
+        getCambiosAMensualProximos(30, hoy).catch(() => []),
     ]);
     const parte = armarParte(cierre, hoy, feriadosConfigurados(), firmas);
     parte.erroresWeb = erroresWeb;
@@ -233,6 +239,7 @@ export async function prepararParte(): Promise<{ parte: Parte; hoy: Date }> {
     parte.reporte = reporte;
     parte.devoluciones = devolucionesPorTocar(devs.beneficiarios, 30, hoy)
         .map((b) => ({ nombre: b.nombre, documento: b.documento, dias: b.dias }));
+    parte.cambiosMensuales = (cambios || []).map((c) => ({ name: c.name, ruc: c.ruc, desde: c.desde, dias: c.dias }));
     return { parte, hoy };
 }
 

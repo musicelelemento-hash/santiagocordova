@@ -130,6 +130,23 @@ ver('FERIADOS_EC ignora valores mal escritos', JSON.stringify(P.feriadosConfigur
     ver('sin nada que atender: «Todo al día» + estado igual', P.textoParte(p, hoy).includes('Todo al día') && P.textoParte(p, hoy).includes('Estado'));
 }
 
+// ── 21-dic-2026 · cambiosMensualesProximos (pase a IVA mensual) ────────────
+{
+    const { cambiosMensualesProximos } = require(path.join(botDir, 'src', 'database_ops.ts'));
+    const hoy = new Date(2026, 11, 21); // 21-dic-2026
+    const lista = [
+        { ruc: '1', name: 'A PASO', tax_profile: { ivaCambioMensualDesde: '2026-12-01' } },
+        { ruc: '2', name: 'B HOY', tax_profile: { ivaCambioMensualDesde: '2026-12-21' } },
+        { ruc: '3', name: 'C EN 15', tax_profile: { ivaCambioMensualDesde: '2027-01-05' } },
+        { ruc: '4', name: 'D LEJOS', tax_profile: { ivaCambioMensualDesde: '2027-06-01' } },
+        { ruc: '5', name: 'E SIN', tax_profile: {} },
+    ];
+    const r = cambiosMensualesProximos(lista, 30, hoy);
+    ver('cambiosMensualesProximos: pasado/hoy/15d entran; lejos y sin fecha no',
+        r.length === 3 && r[0].name === 'A PASO' && r[0].dias === -20 && r[1].dias === 0 && r[2].dias === 15,
+        r.map(x => `${x.name}:${x.dias}`));
+}
+
 // ── 21-dic-2026 · devolucionesPorTocar (regla pura de fechas) ──────────────
 {
     const { devolucionesPorTocar } = require(path.join(botDir, 'src', 'database_ops.ts'));
@@ -155,6 +172,19 @@ ver('FERIADOS_EC ignora valores mal escritos', JSON.stringify(P.feriadosConfigur
     ver('devolución vencida se marca como «vencido»', t.includes('JUAN RAMOS') && t.includes('vencido 2d'), t);
     const kb = P.botonesParte(p);
     ver('botón «Devolución IVA» en el parte', JSON.stringify(kb).includes('baku_sri:devoluciones'));
+}
+
+// ── 21-dic-2026 · bloque «Pase a IVA mensual» en el parte ──────────────────
+{
+    const hoy = new Date(2026, 11, 21);
+    const p = P.armarParte(clasificarCierre(clientes, hoy), hoy, []);
+    p.cambiosMensuales = [
+        { name: 'GODOY ASANZA LUIS JAVIER', ruc: '0705413466001', desde: '2027-08-13', dias: 15 },
+        { name: 'YA MENSUAL', ruc: '0705413466002', desde: '2026-12-01', dias: -5 },
+    ];
+    const t = P.textoParte(p, hoy);
+    ver('el parte trae «Pase a IVA mensual»', t.includes('Pase a IVA mensual') && t.includes('GODOY') && t.includes('en 15d (2027-08-13)'), t);
+    ver('pase ya pasado dice «ya es mensual (desde …)»', t.includes('YA MENSUAL') && t.includes('ya es mensual (desde 2026-12-01)'), t);
 }
 
 console.log(mal ? `\n${mal} prueba(s) MAL` : '\nTodas las pruebas del parte diario OK');
