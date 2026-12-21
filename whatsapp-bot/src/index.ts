@@ -3783,23 +3783,46 @@ http
     console.log(`🌐 Healthcheck activo en puerto ${PORT}`);
   });
 
+// ─────────────────────────────────────────────────────────────────────────
+// 21-dic-2026 · MODO SOLO PDF (pedido de Santiago: «déjalo solo para enviar
+// los PDF de las declaraciones de forma automática y no haga nada más»).
+//
+// El bot de WhatsApp quedó con UNA sola tarea: enviar los PDFs de las
+// declaraciones (cola de `notifications` canal=whatsapp). Se apagaron:
+//   · reconciliarDeclaracionesAVisos (cada 2 min) — era el que reventaba el
+//     egress de Supabase (bajaba `declaration_history` de toda la tabla).
+//   · completarObligacionesFaltantes, reintentarTelefonosPendientes
+//   · la cola de correo (errores de PDFs que no son de WhatsApp)
+//   · el estado de canales (correo/WhatsApp) y el estado de sesión.
+// Para volver atrás basta con poner MODO_SOLO_PDF = false.
+// ─────────────────────────────────────────────────────────────────────────
+const MODO_SOLO_PDF = true;
+
 void cargarMapaLid();
 void iniciarWhatsApp();
 setInterval(() => void procesarColaWhatsApp(), INTERVALO_COLA_MS);
-setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
-setInterval(() => void reconciliarDeclaracionesAVisos(), 2 * 60_000);
-// Comprobantes faltantes de un período ya avisado (p. ej. ICE/anexo aparecen
-// después del IVA). Idempotente: no repite PDFs ya notificados.
-setInterval(() => void completarObligacionesFaltantes(), 10 * 60_000);
-// Reintenta los teléfonos que quedaron en cola local por timeout de Supabase.
-setInterval(() => void reintentarTelefonosPendientes(), 60_000);
-setInterval(async () => {
-  await comprobarResend();
-  await publicarEstadoCanales();
-}, 60 * 60_000);
-// Primera pasada del reconciliador a los 25s (deja conectar y no frena el arranque)
-setTimeout(() => void reconciliarDeclaracionesAVisos(), 25_000);
-// Después de reconciliar, completar comprobantes que hayan quedado afuera.
-setTimeout(() => void completarObligacionesFaltantes(), 60_000);
-// Estado de los canales (correo/WhatsApp) para la pantalla de Notificaciones
-void comprobarResend().then(() => publicarEstadoCanales());
+
+if (!MODO_SOLO_PDF) {
+  setInterval(() => void procesarColaEmail(), INTERVALO_COLA_MS * 2);
+  setInterval(() => void reconciliarDeclaracionesAVisos(), 2 * 60_000);
+  // Comprobantes faltantes de un período ya avisado (p. ej. ICE/anexo aparecen
+  // después del IVA). Idempotente: no repite PDFs ya notificados.
+  setInterval(() => void completarObligacionesFaltantes(), 10 * 60_000);
+  // Reintenta los teléfonos que quedaron en cola local por timeout de Supabase.
+  setInterval(() => void reintentarTelefonosPendientes(), 60_000);
+  setInterval(async () => {
+    await comprobarResend();
+    await publicarEstadoCanales();
+  }, 60 * 60_000);
+  // Primera pasada del reconciliador a los 25s (deja conectar y no frena el arranque)
+  setTimeout(() => void reconciliarDeclaracionesAVisos(), 25_000);
+  // Después de reconciliar, completar comprobantes que hayan quedado afuera.
+  setTimeout(() => void completarObligacionesFaltantes(), 60_000);
+  // Estado de los canales (correo/WhatsApp) para la pantalla de Notificaciones
+  void comprobarResend().then(() => publicarEstadoCanales());
+} else {
+  console.log('📯 [MODO SOLO PDF] Bot de WhatsApp: sólo envía PDFs de declaraciones (cola notifications → whatsapp). Sin reconciliador ni otros trabajos.');
+}
+
+// OJO: hay otro arranque de iniciarWhatsApp() dentro de la función del bot
+// principal; este bloque de arriba es el del proceso principal.

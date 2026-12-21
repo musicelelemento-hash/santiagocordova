@@ -4129,6 +4129,12 @@ app.get('/estado', async (_req, res) => {
         correo: { tokenConfigurado: Boolean(process.env.EMAIL_ROUTE_TOKEN) },
         ia: { gemini: modelo },
         agenda: agendaConFechas(),
+        // 21-dic-2026 · Estado real del bot de Telegram (por qué no responde).
+        telegram: {
+            estado: botEstado,               // 'iniciando' | 'en_linea' | 'token_invalido' | 'conflicto_409' | 'error'
+            error: botError,
+            escuchando: botEstado === 'en_linea',
+        },
     });
 });
 
@@ -4267,6 +4273,8 @@ try {
 // y la nueva reintenta el 409 con espera creciente.
 let apagando = false;
 let estuvoEnLinea = false; // si ya estuvo en línea y llega un 409, es que arrancó una instancia más nueva
+let botEstado: 'iniciando' | 'en_linea' | 'token_invalido' | 'conflicto_409' | 'error' = 'iniciando';
+let botError: string | null = null;
 const REINTENTOS_409 = [5, 10, 20, 30, 60, 60, 60]; // segundos (~4 min en total)
 
 async function apagarOrdenado(senal: string) {
@@ -4295,6 +4303,8 @@ async function launchBot(intento = 0): Promise<void> {
         await bot.start({
             onStart: (botInfo) => {
                 estuvoEnLinea = true;
+                botEstado = 'en_linea';
+                botError = null;
                 console.log(`✅ ¡Bot @${botInfo.username} en línea y listo para recibir mensajes!`);
             }
         });
@@ -4305,23 +4315,36 @@ async function launchBot(intento = 0): Promise<void> {
             // pelear por getUpdates. Render la apaga enseguida con SIGTERM.
             console.log('👋 409 tras estar en línea: arrancó una instancia más nueva. Esta se retira.');
             apagando = true;
+            botEstado = 'conflicto_409';
             return;
         }
         const msg = String(err?.message || err);
         if (msg.includes('401')) {
-            console.error('🔑 ERROR 401: El TELEGRAM_BOT_TOKEN es inválido o no está configurado.');
+            // 21-dic-2026 · Antes se quedaba mudo para siempre (return sin reintento):
+            // el proceso vivía pero no escuchaba. Ahora se marca el estado y se
+            // reintenta cada 60 s por si el token se corrige en Render sin redeploy.
+            botEstado = 'token_invalido';
+            botError = 'TELEGRAM_BOT_TOKEN inválido (401). Revisa el valor en Render → Environment y guarda el bot correcto.';
+            console.error('🔑 ERROR 401: El TELEGRAM_BOT_TOKEN es inválido o no está configurado. Reintentando cada 60 s…');
+            setTimeout(() => { void launchBot(0); }, 60_000);
             return;
         }
         const espera = REINTENTOS_409[intento];
         if (msg.includes('409') && espera !== undefined) {
+            botEstado = 'conflicto_409';
+            botError = 'Otra instancia del bot está conectada (409). Reintentando…';
             console.warn(`⏳ 409: otra instancia todavía está conectada (normal durante un despliegue). Reintento en ${espera}s.`);
             setTimeout(() => { void launchBot(intento + 1); }, espera * 1000);
             return;
         }
+        botEstado = 'error';
+        botError = msg.slice(0, 300);
         console.error('❌ Error crítico al iniciar Telegram bot:', msg);
         if (msg.includes('409')) {
             console.error('⚠️ ERROR 409 persistente: hay otra instancia del bot o un webhook activo fuera de Render.');
         }
+        // Reintento general tras 60 s para que Baku no quede mudo hasta el próximo deploy.
+        setTimeout(() => { void launchBot(0); }, 60_000);
     }
 }
 
