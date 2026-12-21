@@ -21,6 +21,7 @@ import { PieChart, Pie, Cell, Tooltip as ReTooltip, ResponsiveContainer, Legend 
 import { useAppStore } from '../store/useAppStore';
 import { useCampaignContext } from '../hooks/useCampaignContext';
 import { CampaignBanner } from '../components/ui/CampaignBanner';
+import { GruposPagoPanel } from '../components/features/GruposPagoPanel';
 import { db } from '../services/db';
 import { SupabaseService } from '../services/supabaseClientService';
 import { getFacturacionApiToken, RUC_PROVEEDOR_FACTURACION, ETIQUETA_RUC_PROVEEDOR, inyectarRucProveedorEnXml } from '../services/facturacionApi';
@@ -2323,6 +2324,11 @@ Saludos cordiales, SC Tributario`;
             {/* CAMPAIGN CONTEXT BANNER */}
             <div className="relative z-10 sm:px-0">
                 <CampaignBanner campaign={campaignContext} compact />
+            </div>
+
+            {/* Grupos de pago (20-dic-2026): parejas/familias que pagan juntas */}
+            <div className="relative z-10">
+                <GruposPagoPanel />
             </div>
 
             {/* ANULACIONES POR COBRAR: aviso global antes de facturar */}

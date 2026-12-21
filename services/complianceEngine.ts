@@ -658,6 +658,43 @@ export const getClientsExpiringInDays = (clients: Client[], days: number, date: 
     });
 };
 
+/**
+ * 20-dic-2026 · Resumen de estados del mes para el inicio «Hoy», usando la
+ * fuente ÚNICA `estadoDelMes` (en vez de que Hoy haga su propio cálculo).
+ * Cuenta cuántos clientes activos están en cada estado de su período actual.
+ */
+export interface ResumenEstadosMes {
+    total: number;
+    pendientes: number;       // pendiente declarar
+    sinPdf: number;           // declarado_sin_pdf
+    sinAvisar: number;        // con_pdf
+    porCobrar: number;        // avisado
+    completos: number;        // pagado
+    sinObligacion: number;
+    /** clientes en los estados que requieren algo (pendiente / sin PDF / sin avisar) */
+    atencion: Client[];
+}
+
+export const resumenEstadosMes = (clients: Client[], date: Date = new Date()): ResumenEstadosMes => {
+    const activos = clients.filter(c => !c.isDeleted && c.isActive);
+    const r: ResumenEstadosMes = { total: 0, pendientes: 0, sinPdf: 0, sinAvisar: 0, porCobrar: 0, completos: 0, sinObligacion: 0, atencion: [] };
+    for (const c of activos) {
+        // El período actual según el régimen (mensual / semestral / anual)
+        const per = getPeriod(c, date);
+        const e = estadoDelMes(c, per);
+        r.total++;
+        switch (e.estado) {
+            case 'pendiente': r.pendientes++; r.atencion.push(c); break;
+            case 'declarado_sin_pdf': r.sinPdf++; r.atencion.push(c); break;
+            case 'con_pdf': r.sinAvisar++; r.atencion.push(c); break;
+            case 'avisado': r.porCobrar++; break;
+            case 'pagado': r.completos++; break;
+            default: r.sinObligacion++; break;
+        }
+    }
+    return r;
+};
+
 export const getClientsOverdue = (clients: Client[], date: Date, frequency?: TaxFrequency): Client[] => {
     return clients.filter(c => {
         if (c.isDeleted || !c.isActive) return false;

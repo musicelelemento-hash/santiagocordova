@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { AlertTriangle, CalendarClock, Wallet, Check, Plus, Clock, LayoutGrid, Users, BarChart, LayoutDashboard, Bot, ArrowRight } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { Screen, Task, TaskStatus } from '../types';
-import { getClientsOverdue, getClientsExpiringInDays, getClientDebtSummary } from '../services/complianceEngine';
+import { getClientsOverdue, getClientsExpiringInDays, getClientDebtSummary, resumenEstadosMes } from '../services/complianceEngine';
 import { isCourtesyClient } from '../services/clientService';
 import { venceEn, diasHastaViernes, textoCuando, estaVencido, ordenarAbiertos, partesEc } from '../services/pendientes';
 import { db } from '../services/db';
@@ -71,6 +71,9 @@ export const HoyScreen: React.FC<{ navigate: (s: Screen, o?: any) => void }> = (
         }
         return { vencidos, semana, porCobrar, deudores };
     }, [clients, serviceFees]);
+
+    // 20-dic-2026 · Estado del mes con la fuente ÚNICA (estadoDelMes)
+    const estadosMes = useMemo(() => resumenEstadosMes(clients), [clients]);
 
     // Sin clientes todavía = la nube no respondió (en un navegador nuevo tarda ~30 s).
     // Mejor «cargando» que un 0 que parece «todo al día».
@@ -163,6 +166,28 @@ export const HoyScreen: React.FC<{ navigate: (s: Screen, o?: any) => void }> = (
                     />
                 </div>
             </section>
+
+            {/* Estado del mes (fuente única: pendiente → declarado → PDF → avisado → pagado) */}
+            {!cargando && estadosMes.total > 0 && (
+                <section aria-labelledby="hoy-estado-mes" className="flex flex-col gap-3">
+                    <h2 id="hoy-estado-mes" className="text-[13px] font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">Estado del mes</h2>
+                    <div className="flex flex-wrap gap-2">
+                        {([
+                            ['pendientes', estadosMes.pendientes, 'Pendiente declarar', 'bg-rose-500/10 text-rose-600 dark:text-rose-300 border-rose-500/30'],
+                            ['sinPdf', estadosMes.sinPdf, 'Declarado, sin PDF', 'bg-orange-500/10 text-orange-600 dark:text-orange-300 border-orange-500/30'],
+                            ['sinAvisar', estadosMes.sinAvisar, 'PDF sin avisar', 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'],
+                            ['porCobrar', estadosMes.porCobrar, 'Avisado, por cobrar', 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30'],
+                            ['completos', estadosMes.completos, 'Completos', 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'],
+                        ] as const).filter(([, n]) => n > 0).map(([key, n, label, cls]) => (
+                            <button key={key} type="button" onClick={() => navigate('declaraciones')} title="Ver en Declaraciones"
+                                className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-[12px] font-bold ${cls}`}>
+                                <span className="font-mono text-[15px] font-extrabold">{n}</span>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                </section>
+            )}
 
             {/* Pendientes */}
             <section aria-labelledby="hoy-pend" className="panel-tarjeta-plana rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#051424]/80 p-4 sm:p-6 flex flex-col gap-4">
