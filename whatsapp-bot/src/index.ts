@@ -537,9 +537,12 @@ async function buscarClientesPorTelefono(telefono: string): Promise<ClienteLite[
   const clave9 = ultimos9(telefono);
   if (clave9.length < 9) return [];
 
+  // ⚡ 21-dic-2026 · EGRESS: antes se bajaba `declaration_history` (6.5 MB) de
+  // TODA la tabla en cada mensaje entrante. Ahora se busca por teléfono sin ese
+  // campo y sólo se pide `declaration_history` de los clientes que coinciden.
   const { data, error } = await supabase
     .from('clients')
-    .select('id,ruc,name,phones,tax_profile,declaration_history')
+    .select('id,ruc,name,phones,tax_profile')
     .limit(1000);
 
   if (error || !Array.isArray(data)) return [];
@@ -552,6 +555,20 @@ async function buscarClientesPorTelefono(telefono: string): Promise<ClienteLite[
     if (lista.some((p) => ultimos9(p) === clave9)) encontrados.push(c);
   }
   if (!encontrados.length) return [];
+
+  // declaration_history sólo de los clientes que coinciden (normalmente 1-3)
+  const idsMatch = encontrados.map((c) => c.id).filter(Boolean);
+  if (idsMatch.length > 0) {
+    try {
+      const { data: conHist } = await supabase
+        .from('clients')
+        .select('id,declaration_history')
+        .in('id', idsMatch);
+      const histPorId = new Map<string, any>();
+      for (const c of (Array.isArray(conHist) ? conHist : []) as any[]) histPorId.set(String(c.id), c.declaration_history);
+      for (const e of encontrados) e.declaration_history = histPorId.get(String(e.id));
+    } catch { /* sin histórico: el resumen sigue funcionando */ }
+  }
 
   for (const encontrado of encontrados) {
     const [{ data: tareas }, { data: planes }] = await Promise.all([
@@ -2532,9 +2549,14 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
     const ventanaManualMs = 45 * 24 * 60 * 60_000;
     const corteMs = manual ? Date.now() - ventanaManualMs : desdeMs;
 
+    // ⚡ 21-dic-2026 · EGRESS: antes esta consulta (cada 2 min) traía
+    // `declaration_history` de TODOS los clientes → ~6.5 MB por vuelta ≈ 4.7 GB
+    // al día, y tumbaba Supabase (plan Free = 5 GB/mes). Ahora se pide sin ese
+    // campo (pesado); el histórico SOLO se baja para los clientes que tienen una
+    // declaración reciente en `sri_declaraciones` sin comprobante (ver paso 2).
     const { data: clientes, error } = await supabase
       .from('clients')
-      .select('id,ruc,name,phones,email,tax_profile,fee_structure,custom_service_fee,declaration_history')
+      .select('id,ruc,name,phones,email,tax_profile,fee_structure,custom_service_fee')
       .limit(1000);
     if (error || !Array.isArray(clientes)) {
       console.warn('⚠️ [NOTIF] No se pudo leer clients para reconciliar:', error?.message);
@@ -2631,10 +2653,35 @@ async function reconciliarDeclaracionesAVisos(): Promise<void> {
       agregar(clientesPorId.get(String(decl.client_id)), decl, String(decl?.type || 'IVA'));
     }
 
-    // 2) `clients.declaration_history`: el histórico que la web sí muestra.
-    for (const c of clientes as any[]) {
-      for (const decl of Array.isArray(c.declaration_history) ? c.declaration_history : []) {
-        agregar(c, decl, String(decl?.type || 'IVA'));
+    // 2) `clients.declaration_history` (fallback): el histórico que la web muestra.
+    // ⚡ 21-dic-2026 · SÓLO para los clientes que aparecen en sri_declaraciones del
+    // período reciente y NO tienen comprobante (proof_file) ahí — así no se bajan
+    // 6.5 MB en cada vuelta. Si ningún cliente lo necesita, no se consulta.
+    const idsSinComprobante = new Set<string>();
+    for (const decl of (Array.isArray(sriDecls) ? sriDecls : []) as any[]) {
+      const sinPdf = !(decl && decl.proof_file && (decl.proof_file.url || decl.proof_file.content));
+      if (sinPdf && decl?.client_id) idsSinComprobante.add(String(decl.client_id));
+      // Solo los del período (los viejos no se avisan en automático)
+      const per = String(decl?.period || '').slice(0, 7);
+      if (sinPdf && /^\d{4}-\d{2}$/.test(per) && per < limitePeriodo) idsSinComprobante.delete(String(decl.client_id));
+    }
+    if (idsSinComprobante.size > 0) {
+      const ids = Array.from(idsSinComprobante).slice(0, 50);
+      try {
+        const { data: conHist } = await supabase
+          .from('clients')
+          .select('id,declaration_history')
+          .in('id', ids);
+        const histPorId = new Map<string, any>();
+        for (const c of (Array.isArray(conHist) ? conHist : []) as any[]) histPorId.set(String(c.id), c.declaration_history);
+        for (const c of clientes as any[]) {
+          const hist = histPorId.get(String(c.id));
+          for (const decl of Array.isArray(hist) ? hist : []) {
+            agregar(c, decl, String(decl?.type || 'IVA'));
+          }
+        }
+      } catch (e) {
+        console.warn('⚠️ [NOTIF] fallback declaration_history falló (se sigue con sri_declaraciones):', (e as Error)?.message);
       }
     }
 
