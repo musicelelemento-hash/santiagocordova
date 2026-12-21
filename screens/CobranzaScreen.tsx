@@ -2464,6 +2464,16 @@ Saludos cordiales, SC Tributario`;
                         >
                             <tab.icon size={14} className={activeTab === tab.id ? tab.color : 'text-slate-400'} />
                             <span className="whitespace-nowrap">{tab.label}</span>
+                            {tab.id === 'projected' && financialData.projected.length > 0 && (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ml-1 ${activeTab === tab.id ? 'bg-amber-500 text-slate-950 shadow-md' : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'}`}>
+                                    {financialData.projected.length}
+                                </span>
+                            )}
+                            {tab.id === 'collected' && financialData.collected.length > 0 && (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ml-1 ${activeTab === tab.id ? 'bg-[#00A896] text-white shadow-md' : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'}`}>
+                                    {financialData.collected.length}
+                                </span>
+                            )}
                             {tab.id === 'receivable' && financialData.receivable.length > 0 && (
                                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ml-1 ${activeTab === tab.id ? 'bg-rose-500 text-white shadow-md' : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'}`}>
                                     {financialData.receivable.length}
