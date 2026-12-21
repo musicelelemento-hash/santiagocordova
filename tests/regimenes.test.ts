@@ -4,6 +4,7 @@ import {
   regimenDelCliente, etiquetaRegimenCorta, etiquetaRegimenLarga,
   tieneIva, frecuenciaIva, debePasarAEmprendedor, REGIMENES,
   obligacionesSegunRegimen, resumenObligaciones, esCompania,
+  ventasAnualesEstimadas, avisoPopularSupera20k,
 } from '../utils/regimenes';
 
 describe('Clasificación de regímenes (3 regímenes)', () => {
@@ -92,5 +93,24 @@ describe('Obligaciones según régimen (20-dic-2026)', () => {
     expect(esCompania({ ruc: '0790123456001' })).toBe(true);
     expect(esCompania({ ruc: '0701234567001' })).toBe(false);
     expect(esCompania({ company: {} })).toBe(true);
+  });
+
+  it('ventasAnualesEstimadas suma ventas15+ventas0 de las declaraciones IVA del año', () => {
+    const c = {
+      regime: TaxRegime.RimpeNegocioPopular,
+      declarations: [
+        { period: '2026-03', type: 'IVA', proof_file: { metadata: { ventas15: 8000, ventas0: 0 } } },
+        { period: '2026-04', type: 'IVA', proof_file: { metadata: { ventas15: 9000, ventas0: 500 } } },
+        { period: '2025-12', type: 'IVA', proof_file: { metadata: { ventas15: 99999 } } },
+      ],
+    };
+    expect(ventasAnualesEstimadas(c, 2026)).toBe(17500);
+  });
+
+  it('avisoPopularSupera20k avisa solo si Popular y ventas > 20000', () => {
+    const pop = { regime: TaxRegime.RimpeNegocioPopular, declarations: [{ period: '2026-03', type: 'IVA', proof_file: { metadata: { ventas15: 25000, ventas0: 0 } } }] };
+    const empr = { regime: TaxRegime.RimpeEmprendedor, declarations: [{ period: '2026-03', type: 'IVA', proof_file: { metadata: { ventas15: 25000, ventas0: 0 } } }] };
+    expect(avisoPopularSupera20k(pop, 2026).supera).toBe(true);
+    expect(avisoPopularSupera20k(empr, 2026).supera).toBe(false);
   });
 });

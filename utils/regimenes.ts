@@ -228,3 +228,46 @@ export function resumenObligaciones(client: ClienteParaObligaciones | null | und
     if (obs.length === 0) return 'Sin obligaciones declaradas';
     return obs.map(o => o.label).join(' · ');
 }
+
+/**
+ * 21-dic-2026 · Estimación de ventas anuales para un cliente (a partir de las
+ * cifras que quedan en `proof_file.metadata` de sus declaraciones: ventas15 +
+ * ventas0 = ventas con y sin IVA del período). Sirve para avisar cuando un
+ * RIMPE Negocio Popular **supera los USD 20.000** al año (el SRI lo pasa a
+ * RIMPE Emprendedor). Si no hay cifras, devuelve 0 (no se avisa).
+ */
+export interface DeclaracionConCifras {
+    period?: string;
+    type?: string;
+    proof_file?: { metadata?: { ventas15?: number; ventas0?: number; [k: string]: unknown } } | null;
+}
+
+export function ventasAnualesEstimadas(client: { declarations?: DeclaracionConCifras[] } | null | undefined, anio?: number): number {
+    const y = anio ?? new Date().getFullYear();
+    let total = 0;
+    for (const d of client?.declarations || []) {
+        const per = String(d?.period || '');
+        if (!per.startsWith(String(y))) continue;
+        // Solo declaraciones de IVA (mensuales); la Renta anual viene aparte.
+        const tipo = String(d?.type || '').toUpperCase();
+        if (tipo && tipo !== 'IVA') continue;
+        const meta = d?.proof_file?.metadata || {};
+        const v15 = Number(meta.ventas15 ?? 0) || 0;
+        const v0 = Number(meta.ventas0 ?? 0) || 0;
+        total += v15 + v0;
+    }
+    return Math.round(total * 100) / 100;
+}
+
+/** Aviso: un Negocio Popular superó el tope de USD 20.000 en el año. */
+export function avisoPopularSupera20k(client: { regime?: unknown; declarations?: DeclaracionConCifras[] } | null | undefined, anio?: number): { supera: boolean; ventas: number; mensaje: string } {
+    const ventas = ventasAnualesEstimadas(client, anio);
+    const supera = debePasarAEmprendedor(client || {}, ventas);
+    return {
+        supera,
+        ventas,
+        mensaje: supera
+            ? `RIMPE Negocio Popular superó USD 20.000 en ventas ($${ventas.toLocaleString('es-EC')}): el SRI lo pasa a RIMPE Emprendedor (IVA semestral + Renta).`
+            : '',
+    };
+}

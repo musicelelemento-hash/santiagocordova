@@ -29,6 +29,8 @@ const DevolucionesIvaScreen: React.FC<{ navigate?: (s: any, o?: any) => void }> 
     const [fechaTramite, setFechaTramite] = useState('');
     const [montoTramite, setMontoTramite] = useState('');
     const [notaTramite, setNotaTramite] = useState('');
+    /** 21-dic-2026 · comprobantes (fotos/PDF de compras) que se adjuntan al trámite. */
+    const [comprobantesNuevos, setComprobantesNuevos] = useState<Array<{ nombre: string; tipo: string; base64: string }>>([]);
 
     const cargar = async () => {
         setCargando(true);
@@ -63,10 +65,23 @@ const DevolucionesIvaScreen: React.FC<{ navigate?: (s: any, o?: any) => void }> 
     const confirmarTramite = async () => {
         if (!tramiteDe) return;
         if (!fechaTramite) { toast.error('Elige la fecha del trámite.'); return; }
-        const actualizado = registrarTramite(tramiteDe, fechaTramite, montoTramite ? Number(montoTramite) : undefined, notaTramite || undefined, 6);
+        const base = registrarTramite(tramiteDe, fechaTramite, montoTramite ? Number(montoTramite) : undefined, notaTramite || undefined, 6);
+        const actualizado: BeneficiarioDevolucion = {
+            ...base,
+            // 21-dic: adjuntar comprobantes al trámite
+            comprobantes: [
+                ...(tramiteDe.comprobantes || []),
+                ...comprobantesNuevos.map(c => ({
+                    id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                    nombre: c.nombre,
+                    contenido: c.base64,
+                    subidoEl: new Date().toISOString(),
+                })),
+            ],
+        };
         await guardarBeneficiario(actualizado);
         toast.success(`Trámite registrado. Próximo recordatorio: ${actualizado.proximo_tramite}`);
-        setTramiteDe(null); setFechaTramite(''); setMontoTramite(''); setNotaTramite('');
+        setTramiteDe(null); setFechaTramite(''); setMontoTramite(''); setNotaTramite(''); setComprobantesNuevos([]);
         cargar();
     };
 
@@ -318,6 +333,41 @@ const DevolucionesIvaScreen: React.FC<{ navigate?: (s: any, o?: any) => void }> 
                             <div>
                                 <span className={etiqueta}>Nota (opcional)</span>
                                 <input value={notaTramite} onChange={e => setNotaTramite(e.target.value)} className={`${campo} mt-1`} />
+                            </div>
+                            {/* 21-dic-2026 · comprobantes (fotos/PDF de compras del beneficiario) */}
+                            <div>
+                                <span className={etiqueta}>Comprobantes / facturas de compra (opcional)</span>
+                                <input
+                                    type="file" accept="image/*,application/pdf" multiple
+                                    onChange={async (e) => {
+                                        const files = Array.from(e.target.files || []);
+                                        const nuevos: Array<{ nombre: string; tipo: string; base64: string }> = [];
+                                        for (const f of files) {
+                                            const b64 = await new Promise<string>((resolve) => {
+                                                const r = new FileReader();
+                                                r.onload = () => resolve(String(r.result || '').split(',').pop() || '');
+                                                r.readAsDataURL(f);
+                                            });
+                                            nuevos.push({ nombre: f.name, tipo: f.type, base64: b64 });
+                                        }
+                                        setComprobantesNuevos(prev => [...prev, ...nuevos]);
+                                        e.target.value = '';
+                                    }}
+                                    className="mt-1 block w-full text-[11px] text-on-surface-variant file:mr-2 file:rounded-lg file:border-0 file:bg-amber-500/20 file:px-2 file:py-1 file:text-[10px] file:font-bold file:text-amber-700 dark:file:text-amber-300"
+                                />
+                                {comprobantesNuevos.length > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                        {comprobantesNuevos.map((c, i) => (
+                                            <span key={i} className="inline-flex items-center gap-1 rounded-full border border-foreground/15 px-2 py-0.5 text-[9.5px] text-on-surface-variant">
+                                                <FileText size={10} /> {c.nombre}
+                                                <button onClick={() => setComprobantesNuevos(prev => prev.filter((_, j) => j !== i))} className="text-rose-500"><X size={10} /></button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                                {tramiteDe.comprobantes && tramiteDe.comprobantes.length > 0 && (
+                                    <p className="mt-1 text-[10px] text-on-surface-variant">Ya tiene {tramiteDe.comprobantes.length} comprobante(s) guardado(s).</p>
+                                )}
                             </div>
                         </div>
                         <div className="mt-4 flex justify-end gap-2">

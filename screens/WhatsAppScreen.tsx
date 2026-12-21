@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
+import { NotificacionesScreen } from './NotificacionesScreen';
 import {
   actualizarEstado,
   crearNotificaciones,
@@ -115,7 +116,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [savingConfig, setSavingConfig] = useState(false);
   const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'comprobantes' | 'pagos'>('comprobantes');
+  const [tab, setTab] = useState<'comprobantes' | 'pagos' | 'bandeja'>('comprobantes');
   const [filtroEstado, setFiltroEstado] = useState<string>('todos');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -1957,14 +1958,18 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             <Wallet className="h-3.5 w-3.5" />
             Avisos de Pago ({conteos.pagosPendientes})
           </button>
-          {/* 20-dic-2026: la bandeja/teléfonos (antes menú Notificaciones aparte) se abre desde aquí */}
+          {/* 21-dic-2026 · Fusión real: la bandeja/teléfonos vive aquí como pestaña */}
           <button
-            onClick={() => navigate('notificaciones')}
-            title="Bandeja de avisos, por período y teléfonos (menú Notificaciones)"
-            className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-2 text-xs font-bold text-slate-300"
+            onClick={() => setTab('bandeja')}
+            title="Bandeja de avisos, por período y teléfonos"
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'bandeja'
+                ? 'bg-amber-400 text-slate-950'
+                : 'border border-white/10 bg-slate-900/60 text-slate-300'
+            }`}
           >
             <Bell className="h-3.5 w-3.5" />
-            Bandeja y teléfonos →
+            Bandeja y teléfonos
           </button>
         </div>
 
@@ -2092,7 +2097,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === 'pagos' ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {[
@@ -2597,6 +2602,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             </div>
           )}
         </div>
+      ) : (
+        /* 21-dic-2026 · Fusión real: la Bandeja / Por período / Teléfonos vive aquí */
+        <NotificacionesScreen navigate={navigate} clients={clients} embedded />
       )}
     </div>
   );

@@ -9,6 +9,7 @@ import { useToast } from '../../../context/ToastContext';
 import { openClientInNewWindow } from '../../../utils/windowManager';
 import { estadoDelMes, ESTADO_MES_INFO } from '../../../services/complianceEngine';
 import { getPeriod } from '../../../services/sri';
+import { avisoPopularSupera20k } from '../../../utils/regimenes';
 
 interface ClientHeaderProps {
     client: Client;
@@ -325,6 +326,15 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
                                     {estadoMes.info.label}
                                 </span>
                             )}
+                            {(() => {
+                                const av = avisoPopularSupera20k(client);
+                                if (!av.supera) return null;
+                                return (
+                                    <span title={av.mensaje} className="px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                                        <AlertTriangle size={12} /> Popular &gt; $20.000 → Emprendedor
+                                    </span>
+                                );
+                            })()}
                             
                             {/* SRI LIVE BADGE */}
                             <span className="px-3 py-1 rounded-full bg-[#00A896]/15 border border-[#00A896]/30 font-mono text-[10px] font-bold text-[#00A896] flex items-center gap-1.5 shadow-[0_0_8px_rgba(0,168,150,0.15)]">

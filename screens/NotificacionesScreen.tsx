@@ -42,6 +42,10 @@ interface NotificacionesScreenProps {
   navigate: (screen: Screen) => void;
   /** Los clientes ya cargados en la app (declaraciones, teléfonos y correos). */
   clients: Client[];
+  /** 21-dic-2026 · Se incrusta dentro de WhatsApp (sin cabecera ni márgenes). */
+  embedded?: boolean;
+  /** Pestaña inicial al incrustar (bandeja | periodo | pagos | telefono | solo-telefono). */
+  initialTab?: Tab;
 }
 
 type Tab = 'bandeja' | 'periodo' | 'pagos' | 'telefono' | 'solo-telefono';
@@ -224,7 +228,7 @@ const EstadoCelda: React.FC<{ aviso?: Notificacion }> = ({ aviso }) => {
   );
 };
 
-export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navigate, clients }) => {
+export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navigate, clients, embedded = false, initialTab }) => {
   const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
   const [canales, setCanales] = useState<EstadoCanales | null>(null);
   const [loading, setLoading] = useState(true);
@@ -232,7 +236,7 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<Tab>('bandeja');
+  const [tab, setTab] = useState<Tab>(initialTab || 'bandeja');
   const [telInputs, setTelInputs] = useState<Record<string, string>>({});
   const [guardandoTel, setGuardandoTel] = useState<string | null>(null);
   const [telRecienGuardados, setTelRecienGuardados] = useState<string[]>([]);
@@ -912,8 +916,9 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
-      {/* Cabecera */}
+    <div className={embedded ? 'space-y-5' : 'mx-auto max-w-6xl space-y-6 p-4 md:p-6'}>
+      {/* Cabecera (oculta al incrustarse en WhatsApp) */}
+      {!embedded && (
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-slate-900/75 p-5 shadow-xl backdrop-blur">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
@@ -942,6 +947,7 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
           </button>
         </div>
       </div>
+      )}
 
       {errorCarga && (
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
