@@ -12,7 +12,7 @@ import { descargarAnexoIceXml, descargarAnexoIceZip } from '../../utils/iceXml';
 import { atsDesdeCompras, descargarAts } from '../../utils/atsXml';
 import { SupplierCatalogService } from '../../services/supplierCatalogService';
 import { entrarAlSriSinDeclarar, subirAnexoIceAlSri } from '../../services/extensionBridge';
-import { arePeriodsEqual, getClientCompliance, getObligationsForPeriod, isPeriodBeforeClientStart, estadoAlCobrar } from '../../services/complianceEngine';
+import { arePeriodsEqual, getClientCompliance, getObligationsForPeriod, isPeriodBeforeClientStart, estadoAlCobrar, estadoDelMes } from '../../services/complianceEngine';
 export { arePeriodsEqual };
 import { useToast } from '../../context/ToastContext';
 import { openClientInNewWindow } from '../../utils/windowManager';
@@ -1136,7 +1136,8 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
             const declarations = client.declarations || [];
             const isMissing = obligations.some(ob => {
                 const d = findDeclarationForOb(declarations, p, ob.type);
-                const isDone = !!d?.proof_file || d?.status === DeclarationStatus.Pagada || d?.status === DeclarationStatus.Enviada;
+                // 21-dic-2026 · mismo criterio que estadoDelMes (fuente única)
+                const isDone = estadoDelMes(client, p).declarado;
                 return !isDone;
             });
             if (isMissing) return p;
@@ -1180,7 +1181,7 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
             const declarations = client.declarations || [];
             const hasMissing = obligations.some(ob => {
                 const d = findDeclarationForOb(declarations, p, ob.type);
-                const isDone = !!d?.proof_file || d?.status === DeclarationStatus.Pagada || d?.status === DeclarationStatus.Enviada;
+                const isDone = estadoDelMes(client, p).declarado;
                 return !isDone;
             });
             if (hasMissing) missing.push(p);
@@ -2819,13 +2820,15 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
 
                                                 const ob = obligations[0];
                                                 const d = findDeclarationForOb(declarations, p, ob.type);
-                                                const hasCellProof = !!d?.proof_file;
-                                                const isDone = hasCellProof || d?.status === DeclarationStatus.Pagada || d?.status === DeclarationStatus.Enviada;
+                                                // 21-dic-2026 · Estado ÚNICO del período (fuente: estadoDelMes)
+                                                const em = estadoDelMes(client, p);
+                                                const hasCellProof = em.conPdf;
+                                                const isDone = em.declarado;
                                                 const isOverdue = isPast(getDueDateForPeriod(client, p) || new Date()) && !isDone;
                                                 const isCellCourtesy = isCourtesyClient(client, p);
                                                 const advanceFraction = advanceInfo.getPeriodAdvanceFraction(p);
                                                 const isCellAdvance = !!advanceFraction || (!!d?.is_advance && !!d?.is_paid);
-                                                const isCellPaid = d?.status === DeclarationStatus.Pagada || !!d?.is_paid || isCellCourtesy || isCellAdvance;
+                                                const isCellPaid = em.pagado || isCellCourtesy || isCellAdvance;
 
                                                 return (
                                                     <button
@@ -3446,8 +3449,10 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
                                                         <div className="flex flex-wrap gap-1.5 items-center justify-center">
                                                             {obligations.map(ob => {
                                                                 const d = findDeclarationForOb(declarations, p, ob.type);
-                                                                const hasProof = !!d?.proof_file;
-                                                                const isDone = hasProof || d?.status === DeclarationStatus.Pagada || d?.status === DeclarationStatus.Enviada;
+                                                                // 21-dic-2026 · estado único del período
+                                                                const em = estadoDelMes(client, p);
+                                                                const hasProof = em.conPdf;
+                                                                const isDone = em.declarado;
                                                                 const isManualDone = false;
                                                                 const isOverdue = isPast(getDueDateForPeriod(client, p) || new Date()) && !isDone;
                                                                 const isTrulyInvoiced = !!findRealInvoice(client.ruc, d, p) || !!(d as any)?.invoice_secuencial;
