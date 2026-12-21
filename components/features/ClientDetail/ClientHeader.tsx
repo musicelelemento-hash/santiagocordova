@@ -9,7 +9,7 @@ import { useToast } from '../../../context/ToastContext';
 import { openClientInNewWindow } from '../../../utils/windowManager';
 import { estadoDelMes, ESTADO_MES_INFO } from '../../../services/complianceEngine';
 import { getPeriod } from '../../../services/sri';
-import { avisoPopularSupera20k } from '../../../utils/regimenes';
+import { avisoPopularSupera20k, cambioAMensual } from '../../../utils/regimenes';
 
 interface ClientHeaderProps {
     client: Client;
@@ -332,6 +332,26 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
                                 return (
                                     <span title={av.mensaje} className="px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                                         <AlertTriangle size={12} /> Popular &gt; $20.000 → Emprendedor
+                                    </span>
+                                );
+                            })()}
+                            {(() => {
+                                // 21-dic-2026 · Pase a IVA mensual (Emprendedor semestral → mensual desde una fecha)
+                                const cambio = cambioAMensual(client);
+                                if (!cambio) return null;
+                                const fecha = cambio.desde.split('-').reverse().join('/');
+                                return (
+                                    <span
+                                        title={cambio.activo
+                                            ? `Declara IVA mensual desde el ${fecha} (fecha del portal SRI)`
+                                            : `Declara IVA semestral hasta el ${fecha}; desde esa fecha pasa a IVA mensual automáticamente (faltan ${cambio.dias} días)`}
+                                        className={`px-3 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border flex items-center gap-1.5 ${
+                                            cambio.activo
+                                                ? 'border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                                : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                                        }`}
+                                    >
+                                        <CalendarDays size={12} /> {cambio.activo ? 'IVA mensual' : `Pasa a mensual ${fecha}`}
                                     </span>
                                 );
                             })()}

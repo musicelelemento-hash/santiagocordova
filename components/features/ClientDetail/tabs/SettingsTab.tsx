@@ -311,6 +311,37 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                                 })} 
                             />
 
+                            {/* 21-dic-2026 · Emprendedor semestral que pasa a IVA mensual desde una fecha (portada del SRI) */}
+                            <TaxProfileField
+                                label="Pasa a IVA mensual desde (opcional)"
+                                value={editedClient.taxProfile?.ivaCambioMensualDesde || ''}
+                                icon={LucideIcons.CalendarClock}
+                                isEditing={isEditing}
+                                onStartEdit={onStartEdit}
+                                type="date"
+                                onChange={(val) => setEditedClient({
+                                    ...editedClient,
+                                    taxProfile: {
+                                        ...(editedClient.taxProfile || { ivaFrequency: 'Mensual', requiresAnnualRenta: true, requiresAnexosGastos: false, hasActiveDevolucionIva: false, hasActiveElderlyDevolucionIva: false, requiresIce: false, requiresAnexoPvp: false }),
+                                        ivaCambioMensualDesde: val || undefined,
+                                    },
+                                })}
+                            />
+                            {editedClient.taxProfile?.ivaCambioMensualDesde && (
+                                <p className="-mt-3 px-1 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400 font-mono">
+                                    Desde el <b>{editedClient.taxProfile.ivaCambioMensualDesde}</b> el cliente declara <b>IVA mensual</b> automáticamente (antes = {editedClient.taxProfile?.ivaFrequency || 'Semestral'}).
+                                    {(() => {
+                                        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(editedClient.taxProfile.ivaCambioMensualDesde);
+                                        if (!m) return null;
+                                        const cambio = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+                                        const hoy = new Date(); const hoyUtc = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+                                        return cambio <= hoyUtc
+                                            ? ' ✅ Ya aplica (es mensual hoy).'
+                                            : ` ⏳ Faltan ${Math.round((cambio - hoyUtc) / 86400000)} días.`;
+                                    })()}
+                                </p>
+                            )}
+
                             <TaxProfileField 
                                 label="Tipo de Tarifa" 
                                 value={editedClient.isCourtesy || editedClient.customServiceFee === 0 ? 'CORTESIA' : (editedClient.customServiceFee !== undefined ? 'PERSONALIZADA' : 'ESTANDAR')} 

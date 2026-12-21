@@ -118,6 +118,40 @@ export function frecuenciaIva(client: { regime?: unknown; taxProfile?: { ivaFreq
     return regimenDelCliente(client).iva;
 }
 
+/**
+ * 21-dic-2026 · Pase a IVA mensual: un RIMPE Emprendedor semestral puede tener
+ * en el portal del SRI la fecha desde la que declara **mensual** (ej. 13/08/2027).
+ * Devuelve si ya llegó y en cuántos días; si no hay fecha → `null`.
+ */
+export interface CambioAMensual {
+    desde: string;          // YYYY-MM-DD
+    activo: boolean;        // ya llegó la fecha → hoy es mensual
+    dias: number;           // días hasta la fecha (negativo = ya pasó)
+}
+
+export function cambioAMensual(
+    client: { taxProfile?: { ivaCambioMensualDesde?: string | null } } | null | undefined,
+    ahora: Date = new Date(),
+): CambioAMensual | null {
+    const desde = String(client?.taxProfile?.ivaCambioMensualDesde || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(desde);
+    if (!m) return null;
+    const cambio = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const hoy = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    const dias = Math.round((cambio - hoy) / 86400000);
+    return { desde, activo: dias <= 0, dias };
+}
+
+/** Frecuencia efectiva de IVA *según la fecha* (media en cuenta el pase a mensual). */
+export function frecuenciaIvaEfectiva(
+    client: { regime?: unknown; taxProfile?: { ivaFrequency?: string; ivaCambioMensualDesde?: string | null } } | null | undefined,
+    ahora: Date = new Date(),
+): 'Mensual' | 'Semestral' | 'Ninguno' {
+    const c = cambioAMensual(client, ahora);
+    if (c?.activo) return 'Mensual';
+    return frecuenciaIva(client);
+}
+
 /** ¿El cliente supera el tope de USD 20.000 de Negocio Popular y debería subir? */
 export function debePasarAEmprendedor(client: { regime?: unknown }, ingresosAnuales: number): boolean {
     return regimenDelCliente(client).key === 'popular' && ingresosAnuales > 20000;
@@ -149,6 +183,8 @@ export interface ObligacionInfo {
 
 export interface TaxProfileLite {
     ivaFrequency?: string;
+    /** 21-dic-2026 · Fecha (YYYY-MM-DD) en que pasa a IVA mensual. */
+    ivaCambioMensualDesde?: string;
     requiresAnnualRenta?: boolean;
     requiresIce?: boolean;
     requiresAnexoPvp?: boolean;
@@ -192,7 +228,14 @@ export function obligacionesSegunRegimen(client: ClienteParaObligaciones | null 
         if (info.key === 'popular') {
             out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual (1 vez al año)', motivo: 'RIMPE Negocio Popular: solo Renta anual (no declara IVA).' });
         } else if (info.key === 'emprendedor') {
-            out.push({ key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: 'RIMPE Emprendedor: IVA cada semestre.' });
+            // 21-dic-2026 · Si tiene fecha de pase a mensual: hasta la fecha es
+            // semestral; desde la fecha pasa a IVA mensual automáticamente.
+            const cambio = cambioAMensual({ taxProfile: tp });
+            if (cambio?.activo) {
+                out.push({ key: 'IVA_MENSUAL', label: 'IVA mensual', periodo: 'Cada mes', motivo: `RIMPE Emprendedor: pasó a IVA mensual el ${cambio.desde} (fecha del portal SRI).` });
+            } else {
+                out.push({ key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: cambio ? `RIMPE Emprendedor: IVA semestral; pasa a mensual el ${cambio.desde}.` : 'RIMPE Emprendedor: IVA cada semestre.' });
+            }
             out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual', motivo: 'RIMPE Emprendedor: Renta anual (cálculo propio).' });
         } else {
             const semestral = tp.ivaFrequency === 'Semestral';

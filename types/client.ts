@@ -194,6 +194,15 @@ export interface CompanyProfile {
 
 export interface TaxProfile {
     ivaFrequency: IvaFrequency;
+    /**
+     * 21-dic-2026 · Fecha en que el cliente pasa a IVA **mensual** (p. ej. un
+     * RIMPE Emprendedor semestral que según el portal del SRI desde 13/08/2027
+     * declara mensual). Formato `YYYY-MM-DD`. A partir de esa fecha,
+     * `getClientIvaFrequency` devuelve 'Mensual' automáticamente y la matriz,
+     * el cierre y los vencimientos lo tratan como mensual.
+     * Vacío = no cambia (se queda con su `ivaFrequency`).
+     */
+    ivaCambioMensualDesde?: string;
     requiresAnnualRenta: boolean;
     requiresAnexosGastos: boolean;
     hasActiveDevolucionIva: boolean;

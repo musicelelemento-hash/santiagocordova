@@ -5,7 +5,9 @@ import {
   tieneIva, frecuenciaIva, debePasarAEmprendedor, REGIMENES,
   obligacionesSegunRegimen, resumenObligaciones, esCompania,
   ventasAnualesEstimadas, avisoPopularSupera20k,
+  cambioAMensual, frecuenciaIvaEfectiva,
 } from '../utils/regimenes';
+import { getClientIvaFrequency, esIvaMensualDesde, getPeriod } from '../services/sri';
 
 describe('Clasificación de regímenes (3 regímenes)', () => {
   it('detecta los tres regímenes del enum', () => {
@@ -105,6 +107,48 @@ describe('Obligaciones según régimen (20-dic-2026)', () => {
       ],
     };
     expect(ventasAnualesEstimadas(c, 2026)).toBe(17500);
+  });
+
+  it('cambioAMensual: Emprendedor pasado a mensual desde 13/08/2027', () => {
+    const c = { taxProfile: { ivaCambioMensualDesde: '2027-08-13' } };
+    const antes = cambioAMensual(c, new Date(2027, 7, 12));
+    expect(antes?.activo).toBe(false);
+    expect(antes?.dias).toBe(1);
+    const elDia = cambioAMensual(c, new Date(2027, 7, 13));
+    expect(elDia?.activo).toBe(true);
+    const despues = cambioAMensual(c, new Date(2027, 8, 1));
+    expect(despues?.activo).toBe(true);
+    expect(cambioAMensual({ taxProfile: {} }, new Date())).toBeNull();
+  });
+
+  it('frecuenciaIvaEfectiva cambia a Mensual al llegar la fecha', () => {
+    const c = { regime: TaxRegime.RimpeEmprendedor, taxProfile: { ivaFrequency: 'Semestral', ivaCambioMensualDesde: '2027-08-13' } };
+    expect(frecuenciaIvaEfectiva(c, new Date(2027, 7, 12))).toBe('Semestral');
+    expect(frecuenciaIvaEfectiva(c, new Date(2027, 7, 13))).toBe('Mensual');
+  });
+
+  it('getClientIvaFrequency (sri.ts): semestral antes, mensual desde la fecha', () => {
+    const c = { regime: TaxRegime.RimpeEmprendedor, taxProfile: { ivaFrequency: 'Semestral' as const, ivaCambioMensualDesde: '2027-08-13' } };
+    expect(getClientIvaFrequency(c as any, new Date(2027, 7, 12))).toBe('Semestral');
+    expect(getClientIvaFrequency(c as any, new Date(2027, 7, 13))).toBe('Mensual');
+    expect(esIvaMensualDesde('2027-08-13', new Date(2027, 7, 13))).toBe(true);
+    expect(esIvaMensualDesde('2027-08-13', new Date(2027, 7, 12))).toBe(false);
+    expect(esIvaMensualDesde(null)).toBe(false);
+  });
+
+  it('obligacionesSegunRegimen: Emprendedor con pase a mensual activo muestra IVA mensual', () => {
+    const base = { regime: TaxRegime.RimpeEmprendedor, requiresDeclarations: true };
+    // fecha muy en el pasado => activo
+    const conPase = { ...base, taxProfile: { ivaFrequency: 'Semestral', ivaCambioMensualDesde: '2020-01-01' } };
+    expect(obligacionesSegunRegimen(conPase as any).map(o => o.key)).toEqual(['IVA_MENSUAL', 'RENTA']);
+    const futuro = { ...base, taxProfile: { ivaFrequency: 'Semestral', ivaCambioMensualDesde: '2099-01-01' } };
+    expect(obligacionesSegunRegimen(futuro as any).map(o => o.key)).toEqual(['IVA_SEMESTRAL', 'RENTA']);
+  });
+
+  it('getPeriod: antes es S1/S2, después del pase es mensual', () => {
+    const c = { regime: TaxRegime.RimpeEmprendedor, taxProfile: { ivaFrequency: 'Semestral' as const, ivaCambioMensualDesde: '2027-08-13' }, declarations: [] };
+    expect(getPeriod(c as any, new Date(2027, 6, 15))).toMatch(/-S[12]$/);
+    expect(getPeriod(c as any, new Date(2027, 8, 15))).toMatch(/^2027-08$/);
   });
 
   it('avisoPopularSupera20k avisa solo si Popular y ventas > 20000', () => {

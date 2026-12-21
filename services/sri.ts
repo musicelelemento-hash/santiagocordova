@@ -193,9 +193,15 @@ export const getNinthDigit = (ruc: string): number => {
  * - 'Semestral': RIMPE Emprendedor (por defecto legal) o configurado explícitamente como 'Semestral'
  * - 'Mensual': Régimen General o cliente que optó explícitamente por IVA Mensual
  */
-export function getClientIvaFrequency(client: Pick<Client, 'regime' | 'taxProfile'>): 'Mensual' | 'Semestral' | 'Popular' {
+export function getClientIvaFrequency(client: Pick<Client, 'regime' | 'taxProfile'>, fecha: Date = new Date()): 'Mensual' | 'Semestral' | 'Popular' {
     if (client.regime === TaxRegime.RimpeNegocioPopular || client.taxProfile?.ivaFrequency === 'Ninguno') {
         return 'Popular';
+    }
+    // 21-dic-2026 · Cambio automático a mensual: si el cliente tiene fecha de
+    // pase a IVA mensual (p. ej. un Emprendedor semestral que el SRI pasa a
+    // mensual desde 13/08/2027) y ya llegó esa fecha, se trata como Mensual.
+    if (esIvaMensualDesde(client.taxProfile?.ivaCambioMensualDesde, fecha)) {
+        return 'Mensual';
     }
     if (client.taxProfile?.ivaFrequency === 'Semestral') {
         return 'Semestral';
@@ -207,6 +213,18 @@ export function getClientIvaFrequency(client: Pick<Client, 'regime' | 'taxProfil
         return 'Semestral';
     }
     return 'Mensual';
+}
+
+/**
+ * 21-dic-2026 · ¿La fecha de pase a IVA mensual ya llegó? (YYYY-MM-DD, UTC).
+ * Si no hay fecha o es inválida → false (no cambia nada).
+ */
+export function esIvaMensualDesde(fechaCambio?: string | null, ahora: Date = new Date()): boolean {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(fechaCambio || ''));
+    if (!m) return false;
+    const cambio = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const hoy = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    return cambio <= hoy;
 }
 
 /**
@@ -229,7 +247,7 @@ export const getPeriod = (client: Pick<Client, 'taxProfile' | 'regime' | 'declar
     } else if (overrideFrequency === 'Mensual') {
         effectiveFreq = 'Mensual';
     } else {
-        const clientFreq = getClientIvaFrequency(client);
+        const clientFreq = getClientIvaFrequency(client, date);
         effectiveFreq = clientFreq === 'Semestral' ? 'Semestral' : 'Mensual';
     }
 
