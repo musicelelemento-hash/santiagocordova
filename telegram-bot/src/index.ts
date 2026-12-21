@@ -9,7 +9,7 @@ import { timingSafeEqual } from 'crypto';
 import { transcribeAudioUrl, textToSpeech, updateVoiceConfig, getVoiceStatus } from './voice';
 import { validateSRIPDF, ValidatedPDF } from './pdf-validator';
 import { uploadToDrive } from './google-sync';
-import { updateClientData, getDebtorClients, getDebtorClientsPaginated, getUpcomingDeadlines, getUpcomingDeadlinesStructured, getDatabaseSummary, getClientsStatusReport, getClientField, quickUpdateClient, markPaymentAsPaid, findClients, markPaymentsList, markDeclaration, get_sri_credential, saveDeclarationPdf, getClientDeclarationProofsList, convertMarkdownToTelegramHtml, FIELD_LABELS, FIELD_DB_MAPPING, getDeclarationYears, getDeclarationProofsByYear, saveClientSignatureP12, saveStandaloneSignatureVault, getSignaturesVaultList, downloadSignatureFileBuffer, getRecentSriInvoices, downloadClientProofFile, processAndSaveDeclarationPdf, calculateSriPenaltyText, getCajaChicaSummary, recordCajaChicaMovement, getDevolucionesIvaList, getSantiagoExecutiveCard, getClientPortalShareText, generateDailyOperationalReport, getMissingOrInvalidKeyClients, getIncompleteClients, getInternalManagementSummary, getFacturadoresSummary, getLlenadoSummary, getClientFacturadorCredentials, getRenovacionesSummary } from './database_ops';
+import { updateClientData, getDebtorClients, getDebtorClientsPaginated, getUpcomingDeadlines, getUpcomingDeadlinesStructured, getDatabaseSummary, getClientsStatusReport, getClientField, quickUpdateClient, markPaymentAsPaid, findClients, markPaymentsList, markDeclaration, get_sri_credential, saveDeclarationPdf, getClientDeclarationProofsList, convertMarkdownToTelegramHtml, FIELD_LABELS, FIELD_DB_MAPPING, getDeclarationYears, getDeclarationProofsByYear, saveClientSignatureP12, saveStandaloneSignatureVault, getSignaturesVaultList, downloadSignatureFileBuffer, getRecentSriInvoices, downloadClientProofFile, processAndSaveDeclarationPdf, calculateSriPenaltyText, getCajaChicaSummary, recordCajaChicaMovement, getDevolucionesIvaList, devolucionesPorTocar, getSantiagoExecutiveCard, getClientPortalShareText, generateDailyOperationalReport, getMissingOrInvalidKeyClients, getIncompleteClients, getInternalManagementSummary, getFacturadoresSummary, getLlenadoSummary, getClientFacturadorCredentials, getRenovacionesSummary } from './database_ops';
 import axios from 'axios';
 import { createRouteHandler } from "uploadthing/express";
 import { ourFileRouter } from "./uploadthing";
@@ -2485,6 +2485,57 @@ async function handleDialogStep(chatId: string, text: string, ctx: any) {
 }
 
 // ─────────────────────────────────────────────────────────
+// DEVOLUCIÓN DE IVA (tercera edad / discapacidad) — 21-dic-2026
+// Lee la tabla nueva `devoluciones_iva` (la del menú de la web) y muestra
+// los trámites por tocar (≤30 días o vencidos). La usan /devoluciones y el
+// botón del Hub SRI.
+// ─────────────────────────────────────────────────────────
+export async function mostrarDevoluciones(ctx: any, isEdit: boolean = false): Promise<void> {
+    try { await ctx.replyWithChatAction('typing'); } catch { /* sin chat action */ }
+    const devs = await getDevolucionesIvaList();
+    const porTocar = devolucionesPorTocar(devs.beneficiarios, 30);
+    let msg = `👴 <b>DEVOLUCIÓN DE IVA — TERCERA EDAD Y DISCAPACIDAD</b>\n\n`;
+    msg += `Beneficiarios activos: <b>${devs.total}</b>\n`;
+    if (porTocar.length > 0) {
+        msg += `🔔 <b>Trámites por tocar / vencidos (${porTocar.length}):</b>\n`;
+        for (const b of porTocar.slice(0, 8)) {
+            const tipo = b.tipo === 'discapacidad' ? `Discapacidad${b.porcentaje_discapacidad ? ` ${b.porcentaje_discapacidad}%` : ''}` : 'Adulto mayor';
+            const cuando = b.dias < 0 ? `vencido ${Math.abs(b.dias)}d` : b.dias === 0 ? 'HOY' : `en ${b.dias}d`;
+            msg += `  • <b>${b.nombre}</b> · <code>${b.documento}</code> · ${tipo} · ${cuando}\n`;
+        }
+        msg += '\n';
+    }
+    const kb = new InlineKeyboard();
+    if (devs.beneficiarios.length === 0 && devs.clients.length === 0) {
+        msg += `<i>No hay beneficiarios registrados todavía.</i>\n<i>Cárgalos desde la web: Más herramientas → Operaciones Tributarias → Devolución IVA.</i>\n`;
+    } else if (devs.beneficiarios.length > 0) {
+        for (const b of (porTocar.length > 0 ? porTocar : devs.beneficiarios).slice(0, 6)) {
+            const shortName = b.nombre.length > 20 ? b.nombre.substring(0, 18) + '…' : b.nombre;
+            kb.text(`👤 ${shortName}`, `baku_hub_profile:${b.documento}`).row();
+        }
+    } else {
+        devs.clients.slice(0, 6).forEach((c: any) => {
+            const nombre = String(c.name || c.nombre || c.ruc || '');
+            const shortName = nombre.length > 20 ? nombre.substring(0, 18) + '…' : nombre;
+            kb.text(`👤 ${shortName}`, `baku_hub_profile:${c.ruc || c.documento}`).row();
+        });
+    }
+    kb.text('🔙 Hub Tributario', 'baku_hub:sri');
+
+    if (isEdit) {
+        try {
+            await ctx.editMessageText(msg, { parse_mode: 'HTML', reply_markup: kb });
+            return;
+        } catch { /* mensaje igual o borrado */ }
+    }
+    await ctx.reply(msg, { parse_mode: 'HTML', reply_markup: kb });
+}
+
+bot.command('devoluciones', async (ctx) => {
+    await mostrarDevoluciones(ctx, false);
+});
+
+// ─────────────────────────────────────────────────────────
 // INLINE KEYBOARD CALLBACK HANDLER
 // Handles button taps from client selection menus
 // ─────────────────────────────────────────────────────────
@@ -3354,29 +3405,7 @@ bot.on('callback_query:data', async (ctx) => {
 
     // 👴 Hub Tributario: Devoluciones de IVA
     if (data === 'baku_sri:devoluciones') {
-        await ctx.replyWithChatAction('typing');
-        const devs = await getDevolucionesIvaList();
-        let msg = `👴 <b>DEVOLUCIÓN DE IVA — GRUPOS PRIORITARIOS</b>\n\n`;
-        msg += `Total de expedientes activos: <b>${devs.total}</b>\n\n`;
-
-        const kb = new InlineKeyboard();
-        if (devs.clients.length === 0) {
-            msg += `<i>No hay clientes registrados bajo régimen de Tercera Edad o Discapacidad actualmente.</i>\n`;
-        } else {
-            devs.clients.slice(0, 6).forEach((c: any, i: number) => {
-                msg += `${i + 1}. <b>${c.name}</b>\n`;
-                msg += `   🆔 <code>${c.ruc}</code> | Régimen: ${c.regime || 'Tercera Edad'}\n`;
-                const shortName = c.name.length > 20 ? c.name.substring(0, 18) + '…' : c.name;
-                kb.text(`👤 ${shortName}`, `baku_hub_profile:${c.ruc}`).row();
-            });
-        }
-        kb.text('🔙 Hub Tributario', 'baku_hub:sri');
-
-        try {
-            await ctx.editMessageText(msg, { parse_mode: 'HTML', reply_markup: kb });
-            return;
-        } catch (e) {}
-        await ctx.reply(msg, { parse_mode: 'HTML', reply_markup: kb });
+        await mostrarDevoluciones(ctx, true);
         return;
     }
 

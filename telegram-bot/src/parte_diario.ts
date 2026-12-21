@@ -1,7 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { cargarCierre, type Cierre, type FilaCierre } from './cierre';
 import { calcularVencimiento, hoyEnEcuador, textoFecha } from './vencimientos';
-import { getSignaturesVaultList, datosReporteDiario } from './database_ops';
+import { getSignaturesVaultList, datosReporteDiario, getDevolucionesIvaList, devolucionesPorTocar } from './database_ops';
 import { lineasDeDatos, bloqueEstado, type DatosReporte } from './reporte_diario';
 import { supabase } from './supabase';
 import { listarPendientes, pendientesDeHoy, textoCuando, type FilaPendiente } from './pendientes';
@@ -51,6 +51,8 @@ export interface Parte {
     sinComprobante: FilaCierre[];
     sinAvisar: FilaCierre[];
     firmas: FirmaPorVencer[];
+    /** 21-dic-2026 · Devolución de IVA (3ª edad/discapacidad) con trámite por tocar (≤30 días). */
+    devoluciones?: Array<{ nombre: string; documento: string; dias: number }>;
     conFeriados: boolean;
     /** Datos del reporte diario (claves, fichas, estado). 23-nov-2026: el parte
      *  reemplaza al reporte de las 03:30, así llega UN solo mensaje por la mañana. */
@@ -165,6 +167,9 @@ export function textoParte(p: Parte, hoy: Date): string {
     if (p.firmas.length) {
         bloques.push(`✍️ <b>Firmas por vencer (${p.firmas.length})</b>\n${lista(p.firmas.map((s) => `${esc(s.name)} · ${s.dias === 0 ? 'hoy' : `en ${s.dias} día${s.dias === 1 ? '' : 's'}`}`))}`);
     }
+    if (p.devoluciones && p.devoluciones.length) {
+        bloques.push(`👴 <b>Devolución de IVA por tocar (${p.devoluciones.length})</b>\n${lista(p.devoluciones.map((d) => `${esc(d.nombre)} · ${d.dias < 0 ? `vencido ${Math.abs(d.dias)}d` : d.dias === 0 ? 'hoy' : `en ${d.dias}d`}`))}`);
+    }
 
     if (p.misPendientes && p.misPendientes.length) {
         bloques.splice(1, 0, `📝 <b>Tus pendientes de hoy (${p.misPendientes.length})</b>\n${lista(p.misPendientes.map((t) => `${esc(t.title)} · ${esc(textoCuando(t.due_date))}`))}`);
@@ -205,6 +210,7 @@ export function botonesParte(p: Parte): InlineKeyboard {
     if (p.misPendientes && p.misPendientes.length) acciones.push(['📝 Mis pendientes', 'baku_tarea:lista']);
     if (p.reporte && p.reporte.clavesConProblema.some(c => /rechazada|bloqueada|caducada/i.test(c.reason))) acciones.push(['🔑 Claves que no entran', 'baku_nav:sri_keys']);
     if (p.reporte && p.reporte.porCobrar > 0) acciones.push(['💳 Cobrar', 'baku_page_debt:1']);
+    if (p.devoluciones && p.devoluciones.length) acciones.push(['👴 Devolución IVA', 'baku_sri:devoluciones']);
     const kb = new InlineKeyboard();
     acciones.forEach(([t, d], i) => { kb.text(t, d); if (i % 2 === 1) kb.row(); });
     if (acciones.length % 2 === 1) kb.row();
@@ -215,15 +221,18 @@ export function botonesParte(p: Parte): InlineKeyboard {
 /** Carga datos frescos y arma el parte de hoy (hora de Ecuador). */
 export async function prepararParte(): Promise<{ parte: Parte; hoy: Date }> {
     const hoy = hoyEnEcuador();
-    const [cierre, firmas, erroresWeb, mios, reporte] = await Promise.all([
+    const [cierre, firmas, erroresWeb, mios, reporte, devs] = await Promise.all([
         cargarCierre(true), getSignaturesVaultList(), cargarErroresWeb(),
         listarPendientes().catch(() => [] as FilaPendiente[]),
         datosReporteDiario().catch(() => null),
+        getDevolucionesIvaList().catch(() => ({ total: 0, clients: [], beneficiarios: [] })),
     ]);
     const parte = armarParte(cierre, hoy, feriadosConfigurados(), firmas);
     parte.erroresWeb = erroresWeb;
     parte.misPendientes = pendientesDeHoy(mios);
     parte.reporte = reporte;
+    parte.devoluciones = devolucionesPorTocar(devs.beneficiarios, 30, hoy)
+        .map((b) => ({ nombre: b.nombre, documento: b.documento, dias: b.dias }));
     return { parte, hoy };
 }
 

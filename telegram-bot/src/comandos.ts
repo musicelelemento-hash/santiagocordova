@@ -16,6 +16,7 @@ export const COMANDOS_MENU: { command: string; description: string }[] = [
     { command: 'claves', description: 'Claves SRI faltantes o inválidas' },
     { command: 'comprobantes', description: 'Comprobantes de declaración de un cliente' },
     { command: 'firmas', description: 'Bóveda de firmas .p12' },
+    { command: 'devoluciones', description: 'Devolución de IVA: tercera edad y discapacidad (trámites por tocar)' },
     { command: 'gestion', description: 'Gestión interna y alertas' },
     { command: 'reporte', description: 'Reporte operativo del día' },
     { command: 'resumen', description: 'Resumen de la base de datos' },

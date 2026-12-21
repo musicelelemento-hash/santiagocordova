@@ -130,5 +130,32 @@ ver('FERIADOS_EC ignora valores mal escritos', JSON.stringify(P.feriadosConfigur
     ver('sin nada que atender: «Todo al día» + estado igual', P.textoParte(p, hoy).includes('Todo al día') && P.textoParte(p, hoy).includes('Estado'));
 }
 
+// ── 21-dic-2026 · devolucionesPorTocar (regla pura de fechas) ──────────────
+{
+    const { devolucionesPorTocar } = require(path.join(botDir, 'src', 'database_ops.ts'));
+    const hoy = new Date(2026, 11, 21); // 21-dic-2026
+    const lista = [
+        { nombre: 'A VENCIDO', documento: '1', tipo: 'adulto_mayor', proximo_tramite: '2026-12-10' },
+        { nombre: 'B HOY', documento: '2', tipo: 'adulto_mayor', proximo_tramite: '2026-12-21' },
+        { nombre: 'C CERCA', documento: '3', tipo: 'discapacidad', porcentaje_discapacidad: 40, proximo_tramite: '2027-01-05' },
+        { nombre: 'D LEJOS', documento: '4', tipo: 'adulto_mayor', proximo_tramite: '2027-06-01' },
+        { nombre: 'E SIN FECHA', documento: '5', tipo: 'adulto_mayor', proximo_tramite: null },
+    ];
+    const porTocar = devolucionesPorTocar(lista, 30, hoy);
+    ver('devolucionesPorTocar: vencido/hoy/15d entran; lejos/sin fecha no', porTocar.length === 3 && porTocar[0].nombre === 'A VENCIDO' && porTocar[0].dias === -11 && porTocar[1].dias === 0 && porTocar[2].dias === 15, porTocar.map(x => `${x.nombre}:${x.dias}`));
+}
+
+// ── 21-dic-2026 · Devolución de IVA por tocar en el parte ──────────────────
+{
+    const hoy = new Date(2026, 11, 21); // 21-dic-2026
+    const p = P.armarParte(clasificarCierre(clientes, hoy), hoy, []);
+    p.devoluciones = [{ nombre: 'MARÍA PÉREZ', documento: '0701234567', dias: 5 }, { nombre: 'JUAN RAMOS', documento: '0790123456', dias: -2 }];
+    const t = P.textoParte(p, hoy);
+    ver('el parte trae «Devolución de IVA por tocar»', t.includes('Devolución de IVA por tocar') && t.includes('MARÍA PÉREZ') && t.includes('en 5d'), t);
+    ver('devolución vencida se marca como «vencido»', t.includes('JUAN RAMOS') && t.includes('vencido 2d'), t);
+    const kb = P.botonesParte(p);
+    ver('botón «Devolución IVA» en el parte', JSON.stringify(kb).includes('baku_sri:devoluciones'));
+}
+
 console.log(mal ? `\n${mal} prueba(s) MAL` : '\nTodas las pruebas del parte diario OK');
 process.exit(mal ? 1 : 0);

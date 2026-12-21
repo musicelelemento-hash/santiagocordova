@@ -2861,9 +2861,49 @@ export async function recordCajaChicaMovement(params: {
     }
 }
 
-export async function getDevolucionesIvaList(): Promise<{ total: number; clients: any[] }> {
+/**
+ * Devolución de IVA (tercera edad y discapacidad) — 21-dic-2026.
+ *
+ * Antes leía TODOS los clientes con `findClients('', '*')` (todas las columnas
+ * y todos los blobs: carísimo en egress). Ahora lee la tabla nueva
+ * `devoluciones_iva` (la del menú Devolución IVA de la web) con las columnas
+ * justas: documento, nombre, tipo, próximo trámite, estado. Si la tabla aún no
+ * existe (falta correr database/devoluciones_iva.sql), devuelve vacío sin
+ * romper, y se cae al criterio viejo con una consulta LIGERA (sin blobs).
+ */
+export interface BeneficiarioDev {
+    documento: string;
+    nombre: string;
+    tipo: 'adulto_mayor' | 'discapacidad' | string;
+    porcentaje_discapacidad?: number | null;
+    telefono?: string | null;
+    proximo_tramite?: string | null;
+    ultimo_tramite?: string | null;
+    estado_tramite?: string | null;
+    monto_ultimo?: number | null;
+    estado?: string | null;
+}
+
+export async function getDevolucionesIvaList(): Promise<{ total: number; clients: any[]; beneficiarios: BeneficiarioDev[] }> {
     try {
-        const raw = await findClients('', '*');
+        const { data, error } = await supabase
+            .from('devoluciones_iva')
+            .select('documento,nombre,tipo,porcentaje_discapacidad,telefono,proximo_tramite,ultimo_tramite,estado_tramite,monto_ultimo,estado')
+            .order('proximo_tramite', { ascending: true, nullsFirst: false })
+            .limit(300);
+        if (!error && Array.isArray(data)) {
+            const activos = (data as any[]).filter((b) => b.estado !== 'inactivo');
+            return { total: activos.length, clients: activos as any[], beneficiarios: activos as any[] };
+        }
+        if (error && !/PGRST205|does not exist|relation/i.test(error.message || '')) {
+            console.warn('⚠️ [DEVOLUCION] no se pudo leer devoluciones_iva:', error.message);
+        }
+    } catch (e) {
+        console.warn('⚠️ [DEVOLUCION] error leyendo devoluciones_iva:', (e as Error)?.message);
+    }
+    // Fallback: criterio viejo, pero con columnas LIGERAS (sin blobs).
+    try {
+        const raw = await findClients('', 'id,name,ruc,regime,tax_profile,client_type');
         const devolucionClients = (raw || []).filter((c: any) => {
             const regime = (c.regime || '').toLowerCase();
             const act = (c.tax_profile?.activity || '').toLowerCase();
@@ -2876,15 +2916,33 @@ export async function getDevolucionesIvaList(): Promise<{ total: number; clients
                 act.includes('tercera edad')
             );
         });
-
-        return {
-            total: devolucionClients.length,
-            clients: devolucionClients
-        };
+        return { total: devolucionClients.length, clients: devolucionClients, beneficiarios: [] };
     } catch (e) {
-        console.error("Error listando devoluciones IVA:", e);
-        return { total: 0, clients: [] };
+        console.error('Error listando devoluciones IVA:', e);
+        return { total: 0, clients: [], beneficiarios: [] };
     }
+}
+
+/**
+ * Beneficiarios de devolución con el trámite **por tocar**: próximo trámite
+ * vencido o dentro de los próximos N días (por defecto 30). Devuelve días
+ * restantes (negativo = vencido). Cálculo puro, mismo criterio que la web
+ * (`diasParaTramite` de services/devolucionesIva.ts).
+ */
+export function devolucionesPorTocar(
+    beneficiarios: BeneficiarioDev[],
+    dias = 30,
+    hoy: Date = new Date(),
+): Array<BeneficiarioDev & { dias: number }> {
+    const hoyUtc = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+    const out: Array<BeneficiarioDev & { dias: number }> = [];
+    for (const b of beneficiarios || []) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(b.proximo_tramite || ''));
+        if (!m) continue;
+        const diasRest = Math.round((Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - hoyUtc) / 86400000);
+        if (diasRest <= dias) out.push({ ...b, dias: diasRest });
+    }
+    return out.sort((a, b) => a.dias - b.dias);
 }
 
 export function getSantiagoExecutiveCard(): string {
