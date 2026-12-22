@@ -130,6 +130,25 @@ ver('FERIADOS_EC ignora valores mal escritos', JSON.stringify(P.feriadosConfigur
     ver('sin nada que atender: «Todo al día» + estado igual', P.textoParte(p, hoy).includes('Todo al día') && P.textoParte(p, hoy).includes('Estado'));
 }
 
+// ── 22-dic-2026 · obligacionesSegunRegimenBot (ficha de Baku) ──────────────
+{
+    const D = require(path.join(botDir, 'src', 'database_ops.ts'));
+    const pop = D.obligacionesSegunRegimenBot({ ruc: '0700000000001', regime: 'RIMPE Negocio Popular', tax_profile: { ivaFrequency: 'Ninguno', requiresAnnualRenta: true } });
+    ver('obligaciones Popular: solo Renta anual', pop.map(o => o.key).join(',') === 'RENTA', pop);
+    const emp = D.obligacionesSegunRegimenBot({ ruc: '0700000000001', regime: 'RIMPE Emprendedor', tax_profile: { ivaFrequency: 'Semestral' } });
+    ver('obligaciones Emprendedor: IVA semestral + Renta', emp.map(o => o.key).join(',') === 'IVA_SEMESTRAL,RENTA', emp);
+    const gen = D.obligacionesSegunRegimenBot({ ruc: '0700000000001', regime: 'Régimen General', tax_profile: { ivaFrequency: 'Mensual', requiresAnnualRenta: true } });
+    ver('obligaciones General: IVA mensual + Renta', gen.map(o => o.key).join(',') === 'IVA_MENSUAL,RENTA', gen);
+    const empPase = D.obligacionesSegunRegimenBot({ ruc: '0700000000001', regime: 'RIMPE Emprendedor', tax_profile: { ivaFrequency: 'Semestral', ivaCambioMensualDesde: '2020-01-01' } });
+    ver('Emprendedor con pase activo: IVA mensual', empPase.map(o => o.key)[0] === 'IVA_MENSUAL', empPase);
+    const cia = D.obligacionesSegunRegimenBot({ ruc: '0790123456001', regime: 'Régimen General', tax_profile: { ivaFrequency: 'Mensual', requiresIce: true, requiresAnexoPvp: true, hasActiveDevolucionIva: true } });
+    const k = cia.map(o => o.key);
+    ver('compañía: ATS + SCVS + EEFF, extras ICE/PVP/Devolución', ['ATS','SCVS','EEFF','ICE','ANEXO_ICE','ANEXO_PVP','DEVOLUCION_IVA'].every(x => k.includes(x)), k);
+    const pase = D.cambioAMensualBot({ tax_profile: { ivaCambioMensualDesde: '2027-08-13' } }, new Date(2027, 7, 12));
+    ver('cambioAMensualBot: un día antes no activo', pase && pase.activo === false && pase.dias === 1, pase);
+    ver('cambioAMensualBot: el día mismo activo', D.cambioAMensualBot({ tax_profile: { ivaCambioMensualDesde: '2027-08-13' } }, new Date(2027, 7, 13))?.activo === true);
+}
+
 // ── 21-dic-2026 · cambiosMensualesProximos (pase a IVA mensual) ────────────
 {
     const { cambiosMensualesProximos } = require(path.join(botDir, 'src', 'database_ops.ts'));

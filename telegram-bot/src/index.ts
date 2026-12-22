@@ -9,7 +9,7 @@ import { timingSafeEqual } from 'crypto';
 import { transcribeAudioUrl, textToSpeech, updateVoiceConfig, getVoiceStatus } from './voice';
 import { validateSRIPDF, ValidatedPDF } from './pdf-validator';
 import { uploadToDrive } from './google-sync';
-import { updateClientData, getDebtorClients, getDebtorClientsPaginated, getUpcomingDeadlines, getUpcomingDeadlinesStructured, getDatabaseSummary, getClientsStatusReport, getClientField, quickUpdateClient, markPaymentAsPaid, findClients, markPaymentsList, markDeclaration, get_sri_credential, saveDeclarationPdf, getClientDeclarationProofsList, convertMarkdownToTelegramHtml, FIELD_LABELS, FIELD_DB_MAPPING, getDeclarationYears, getDeclarationProofsByYear, saveClientSignatureP12, saveStandaloneSignatureVault, getSignaturesVaultList, downloadSignatureFileBuffer, getRecentSriInvoices, downloadClientProofFile, processAndSaveDeclarationPdf, calculateSriPenaltyText, getCajaChicaSummary, recordCajaChicaMovement, getDevolucionesIvaList, devolucionesPorTocar, getSantiagoExecutiveCard, getClientPortalShareText, generateDailyOperationalReport, getMissingOrInvalidKeyClients, getIncompleteClients, getInternalManagementSummary, getFacturadoresSummary, getLlenadoSummary, getClientFacturadorCredentials, getRenovacionesSummary } from './database_ops';
+import { updateClientData, getDebtorClients, getDebtorClientsPaginated, getUpcomingDeadlines, getUpcomingDeadlinesStructured, getDatabaseSummary, getClientsStatusReport, getClientField, quickUpdateClient, markPaymentAsPaid, findClients, markPaymentsList, markDeclaration, get_sri_credential, saveDeclarationPdf, getClientDeclarationProofsList, convertMarkdownToTelegramHtml, FIELD_LABELS, FIELD_DB_MAPPING, getDeclarationYears, getDeclarationProofsByYear, saveClientSignatureP12, saveStandaloneSignatureVault, getSignaturesVaultList, downloadSignatureFileBuffer, getRecentSriInvoices, downloadClientProofFile, processAndSaveDeclarationPdf, calculateSriPenaltyText, getCajaChicaSummary, recordCajaChicaMovement, getDevolucionesIvaList, devolucionesPorTocar, obligacionesSegunRegimenBot, cambioAMensualBot, getSantiagoExecutiveCard, getClientPortalShareText, generateDailyOperationalReport, getMissingOrInvalidKeyClients, getIncompleteClients, getInternalManagementSummary, getFacturadoresSummary, getLlenadoSummary, getClientFacturadorCredentials, getRenovacionesSummary } from './database_ops';
 import axios from 'axios';
 import { createRouteHandler } from "uploadthing/express";
 import { ourFileRouter } from "./uploadthing";
@@ -1011,8 +1011,14 @@ async function showClientProfileCard(chatId: string, client: any, ctx: any) {
     const regime = client.regime || 'Régimen General';
     const isPopular = esPopular(regime);
     const isEmprendedor = esEmprendedor(regime);
-    const ivaFrequency = client.tax_profile?.ivaFrequency || (isEmprendedor ? 'Semestral' : (isPopular ? 'Ninguno' : 'Mensual'));
     const rawTaxProfile = client.tax_profile || {};
+    const pase = cambioAMensualBot(client);
+    // 21-dic-2026 · Obligaciones SEGÚN RÉGIMEN (mismo criterio que la web) + pase a mensual
+    const obligaciones = obligacionesSegunRegimenBot(client);
+    const frecuenciaEfectiva = pase?.activo
+        ? 'Mensual'
+        : (rawTaxProfile.ivaFrequency || (isEmprendedor ? 'Semestral' : (isPopular ? 'Ninguno' : 'Mensual')));
+    const ivaFrequency = frecuenciaEfectiva;
     const clientStartPeriod = client.clientStartPeriod || rawTaxProfile.clientStartPeriod || 'No configurado';
 
     let obligationsText = '';
@@ -1025,6 +1031,18 @@ async function showClientProfileCard(chatId: string, client: any, ctx: any) {
     cardText += `🆔 <b>RUC:</b> <code>${ruc}</code>\n`;
     cardText += `⚖️ <b>Régimen:</b> ${regime}\n`;
     cardText += `🔄 <b>Frecuencia IVA:</b> ${obligationsText}\n`;
+    if (pase) {
+        const fecha = pase.desde.split('-').reverse().join('/');
+        cardText += pase.activo
+            ? `📅 <b>Pasó a IVA mensual:</b> ${fecha} (ya declara mensual)\n`
+            : `📅 <b>Pasa a IVA mensual:</b> ${fecha} (faltan ${pase.dias} día${pase.dias === 1 ? '' : 's'})\n`;
+    }
+    if (obligaciones.length > 0) {
+        cardText += `📋 <b>Obligaciones según su régimen:</b>\n`;
+        for (const o of obligaciones) {
+            cardText += `  • <b>${o.label}</b> — ${o.periodo}\n`;
+        }
+    }
     cardText += `📅 <b>Inicio Obligaciones:</b> <code>${clientStartPeriod}</code>\n`;
     cardText += `📧 <b>Email:</b> ${client.email || '<i>(vacío)</i>'}\n`;
     const sriCred = rawTaxProfile.sriCredencial;
@@ -3141,9 +3159,29 @@ bot.on('callback_query:data', async (ctx) => {
     if (data.startsWith('baku_hub_profile:')) {
         const ruc = data.replace('baku_hub_profile:', '');
         try { await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() }); } catch(e) {}
-        const clients = await findClients(ruc, '*');
-        if (clients && clients.length > 0) {
-            await showClientProfileCard(chatId, clients[0], ctx);
+        // 21-dic-2026 · EGRESS: antes `findClients(ruc, '*')` bajaba TODO el
+        // cuadro (`*`, con declaration_history/vault 6.5 MB+) y filtraba en JS.
+        // Ahora se pide un cliente por RUC con las columnas que usa la ficha
+        // (que incluye `sri_password`/`signature_password` — por eso no es la
+        // lista ligera). Si el documento es una cédula (10 dígitos, devolución
+        // IVA) se busca igual por RUC sin coincidir y se avisa.
+        const cols = 'id,ruc,name,trade_name,email,phones,regime,tax_profile,sri_password,signature_password,signature_expiration,notes,clientStartPeriod,client_type,requires_declarations,company';
+        const { data: unCliente } = await supabase
+            .from('clients')
+            .select(cols)
+            .eq('ruc', ruc)
+            .limit(1)
+            .maybeSingle();
+        if (unCliente) {
+            await showClientProfileCard(chatId, unCliente, ctx);
+        } else {
+            // La devolución de IVA usa cédula como documento: puede no ser RUC.
+            const kb = new InlineKeyboard().text('🔙 Hub Tributario', 'baku_hub:sri');
+            await ctx.reply(
+                `👤 No hay un cliente con RUC <code>${ruc}</code>.\n` +
+                `Si es un beneficiario de <b>Devolución de IVA</b> (cédula), míralo en /devoluciones.`,
+                { parse_mode: 'HTML', reply_markup: kb },
+            );
         }
         return;
     }

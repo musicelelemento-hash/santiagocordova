@@ -223,6 +223,92 @@ export function getClientObligations(client: any): ClientObligationsInfo {
     };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 21-dic-2026 · OBLIGACIONES SEGÚN RÉGIMEN (mismo criterio que la web,
+// utils/regimenes.ts → obligacionesSegunRegimen) + pase a IVA mensual.
+//
+// La ficha de Baku mostraba sólo «IVA Mensual/Semestral»; ahora dice el régimen
+// y qué obligaciones tiene, con la explicación de por qué y la fecha de pase a
+// mensual si el SRI la marcó (tax_profile.ivaCambioMensualDesde).
+// ─────────────────────────────────────────────────────────────────────────────
+export interface ObligacionBot {
+    key: string;
+    label: string;
+    periodo: string;
+    motivo: string;
+}
+
+export interface CambioMensualInfo {
+    desde: string;
+    activo: boolean;
+    dias: number;
+}
+
+/** Pase a IVA mensual: ¿ya llegó? (fecha YYYY-MM-DD, UTC). Misma regla que la web. */
+export function cambioAMensualBot(client: any, ahora: Date = new Date()): CambioMensualInfo | null {
+    const desde = String(client?.tax_profile?.ivaCambioMensualDesde || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(desde);
+    if (!m) return null;
+    const cambio = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const hoy = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    const dias = Math.round((cambio - hoy) / 86400000);
+    return { desde, activo: dias <= 0, dias };
+}
+
+/**
+ * Obligaciones de un cliente **según su régimen** (mismo criterio que la web):
+ *   · RIMPE Negocio Popular → Renta anual (no declara IVA)
+ *   · RIMPE Emprendedor     → IVA semestral + Renta anual; si ya llegó su fecha
+ *     de pase (ivaCambioMensualDesde) → IVA mensual
+ *   · Régimen General       → IVA mensual (o semestral si su ivaFrequency lo dice) + Renta
+ * Extras activos del tax_profile: ICE (+anexo), AVP, gastos personales,
+ * devolución de IVA; y si es compañía (RUC 3.er dígito 9): ATS, SCVS, EEFF.
+ */
+export function obligacionesSegunRegimenBot(client: any): ObligacionBot[] {
+    if (!client) return [];
+    const out: ObligacionBot[] = [];
+    const tp = client.tax_profile || {};
+    const declara = client.client_type !== 'solo_plan' && client.requires_declarations !== false;
+    const regime = String(client.regime || 'Régimen General');
+    const isPopular = esPopular(regime);
+    const isEmprendedor = esEmprendedor(regime);
+    const pase = cambioAMensualBot(client);
+
+    if (declara) {
+        if (isPopular) {
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual (1 vez al año)', motivo: 'RIMPE Negocio Popular: solo Renta anual (no declara IVA).' });
+        } else if (isEmprendedor) {
+            if (pase?.activo) {
+                out.push({ key: 'IVA_MENSUAL', label: 'IVA mensual', periodo: 'Cada mes', motivo: `RIMPE Emprendedor: pasó a IVA mensual el ${pase.desde} (fecha del portal SRI).` });
+            } else {
+                out.push({ key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: pase ? `RIMPE Emprendedor: IVA semestral; pasa a mensual el ${pase.desde}.` : 'RIMPE Emprendedor: IVA cada semestre.' });
+            }
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual', motivo: 'RIMPE Emprendedor: Renta anual (cálculo propio).' });
+        } else {
+            const semestral = tp.ivaFrequency === 'Semestral';
+            out.push(semestral
+                ? { key: 'IVA_SEMESTRAL', label: 'IVA semestral', periodo: 'S1 (jul) · S2 (ene)', motivo: 'Régimen General sin IVA mensual: IVA semestral.' }
+                : { key: 'IVA_MENSUAL', label: 'IVA mensual', periodo: 'Cada mes', motivo: 'Régimen General: IVA mensual (o semestral si no grava según actividad).' });
+            out.push({ key: 'RENTA', label: 'Renta anual', periodo: 'Anual', motivo: 'Régimen General: Renta anual.' });
+        }
+    }
+    if (tp.requiresIce) {
+        out.push({ key: 'ICE', label: 'ICE mensual', periodo: 'Mensual', motivo: 'El cliente tiene ICE activado.' });
+        out.push({ key: 'ANEXO_ICE', label: 'Anexo ICE', periodo: 'Mensual', motivo: 'Anexo del ICE.' });
+    }
+    if (tp.requiresAnexoPvp) out.push({ key: 'ANEXO_PVP', label: 'Anexo PVP', periodo: 'Anual (enero)', motivo: 'Anexo PVP activado.' });
+    if (tp.requiresAnexosGastos) out.push({ key: 'ANEXO_GASTOS', label: 'Anexo de gastos personales', periodo: 'Anual (febrero)', motivo: 'Gastos personales activado.' });
+    if (tp.hasActiveDevolucionIva || tp.hasActiveElderlyDevolucionIva) out.push({ key: 'DEVOLUCION_IVA', label: 'Devolución de IVA', periodo: 'Mensual (según caso)', motivo: 'Tiene devolución de IVA activada.' });
+    const rucNum = String(client.ruc || '').replace(/\D/g, '');
+    const esCompania = Boolean(client.company) || (rucNum.length >= 3 && rucNum.charAt(2) === '9');
+    if (esCompania) {
+        out.push({ key: 'ATS', label: 'ATS', periodo: 'Mensual', motivo: 'Es compañía: Anexo Transaccional.' });
+        out.push({ key: 'SCVS', label: 'Obligaciones SCVS', periodo: 'Anual', motivo: 'Compañía: Superintendencia de Compañías.' });
+        out.push({ key: 'EEFF', label: 'Estados financieros (NIIF)', periodo: 'Anual', motivo: 'Compañía: estados financieros.' });
+    }
+    return out;
+}
+
 /**
  * Searches for a client by RUC or Name in the 'sc_pro_backup' collection
  */
