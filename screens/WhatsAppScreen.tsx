@@ -9,6 +9,7 @@ import {
   PlayCircle,
   RefreshCw,
   Send,
+  Settings,
   ShieldCheck,
   Trash2,
   Wallet,
@@ -116,7 +117,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [savingConfig, setSavingConfig] = useState(false);
   const [notificaciones, setNotificaciones] = useState<Notificacion[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'comprobantes' | 'pagos' | 'bandeja'>('comprobantes');
+  // 23-dic-2026 · 5 pestañas limpias: Comprobantes · Conversaciones · Pagos · Bandeja · Ajustes
+  const [tab, setTab] = useState<'comprobantes' | 'conversaciones' | 'pagos' | 'bandeja' | 'ajustes'>('comprobantes');
   const [filtroEstado, setFiltroEstado] = useState<string>('todos');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -136,7 +138,6 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
   const [declSeleccionada, setDeclSeleccionada] = useState<string>('');
   const [marcarGrupo, setMarcarGrupo] = useState(false);
   const [gruposPago, setGruposPago] = useState<GrupoPago[]>([]);
-  const [mostrarAjustes, setMostrarAjustes] = useState(false);
   const [mostrarGrupos, setMostrarGrupos] = useState(false);
   const [nuevoGrupo, setNuevoGrupo] = useState<{
     nombre: string;
@@ -1262,11 +1263,11 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             </span>
           )}
           <button
-            onClick={() => setMostrarAjustes((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-            title="Mostrar u ocultar ajustes del bot (plantillas, datos de pago, interruptores)"
+            onClick={() => setTab('ajustes')}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold ${tab === 'ajustes' ? 'bg-amber-400 text-slate-950' : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'}`}
+            title="Ajustes del bot (plantillas, datos de pago, interruptores)"
           >
-            Ajustes {mostrarAjustes ? '▲' : '▼'}
+            Ajustes {tab === 'ajustes' ? '▲' : '▼'}
           </button>
           <button
             onClick={() => void cargarTodo()}
@@ -1279,8 +1280,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
       </div>
 
-      {/* Avisos del período: TODOS los declarados, con su estado */}
-      {avisosPeriodo.periodo && (
+      {/* Avisos del período: TODOS los declarados, con su estado (sólo en la pestaña Comprobantes) */}
+      {tab === 'comprobantes' && avisosPeriodo.periodo && (
         <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1409,7 +1410,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
         </div>
       )}
 
-      {/* Bandeja de conversaciones: responder a mano */}
+      {/* 23-dic-2026 · Conversaciones: ahora es una pestaña, no ocupa el tope */}
+      {tab === 'conversaciones' && (
       <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1670,8 +1672,9 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           </>
         )}
       </div>
+      )}
 
-      {mostrarAjustes && (
+      {tab === 'ajustes' && (
       <>
       {/* Aprendizaje en modo escucha */}
       <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
@@ -1945,7 +1948,20 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             }`}
           >
             <Send className="h-3.5 w-3.5" />
-            Envío de Comprobantes ({enviosWhatsApp.length})
+            Comprobantes ({enviosWhatsApp.length})
+          </button>
+          {/* 23-dic-2026 · Conversaciones como pestaña (antes siempre visible arriba) */}
+          <button
+            onClick={() => setTab('conversaciones')}
+            title="Conversaciones: responder a mano los chats del WhatsApp del estudio"
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'conversaciones'
+                ? 'bg-amber-400 text-slate-950'
+                : 'border border-white/10 bg-slate-900/60 text-slate-300'
+            }`}
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            Conversaciones ({conversaciones.length})
           </button>
           <button
             onClick={() => setTab('pagos')}
@@ -1970,6 +1986,19 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           >
             <Bell className="h-3.5 w-3.5" />
             Bandeja y teléfonos
+          </button>
+          {/* 23-dic-2026 · Ajustes como pestaña (plantillas, datos de pago, interruptores) */}
+          <button
+            onClick={() => setTab('ajustes')}
+            title="Ajustes del bot: plantillas, datos de pago, interruptores y aprendizaje"
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'ajustes'
+                ? 'bg-amber-400 text-slate-950'
+                : 'border border-white/10 bg-slate-900/60 text-slate-300'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Ajustes
           </button>
         </div>
 
@@ -2602,10 +2631,10 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             </div>
           )}
         </div>
-      ) : (
+      ) : tab === 'bandeja' ? (
         /* 21-dic-2026 · Fusión real: la Bandeja / Por período / Teléfonos vive aquí */
         <NotificacionesScreen navigate={navigate} clients={clients} embedded />
-      )}
+      ) : null}
     </div>
   );
 };
