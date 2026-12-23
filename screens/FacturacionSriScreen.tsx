@@ -33,6 +33,7 @@ import {
   RideEmisorData, 
   RideBuyerData 
 } from '../services/rideService';
+import { enviarFacturaPorCorreo } from '../services/enviarFacturaEmail';
 interface InvoiceItem {
   id: string;
   codigoPrincipal: string;
@@ -149,7 +150,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
   initialPeriod,
   onClearInitialData
 }) => {
-  const { clients, serviceFees, updateClient } = useAppStore();
+  const { clients, serviceFees, updateClient, systemSettings } = useAppStore();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'factura' | 'retencion' | 'nota_credito' | 'nota_debito' | 'guia' | 'liquidacion' | 'historial' | 'validador' | 'configuracion' | 'firma'>('dashboard');
     const [accionesFactura, setAccionesFactura] = useState(false);
@@ -2392,6 +2393,53 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
 
   const printRideDocument = (comprobante: HistoricComprobante) => {
     viewRideDocument(comprobante);
+  };
+
+  /**
+   * 22-dic-2026 · Enviar el comprobante por correo con Resend (RIDE PDF + XML).
+   * Pide el correo si el receptor no lo tiene; si falta la API key de Resend
+   * lo dice claro (Ajustes → Canales de envío).
+   */
+  const enviarComprobantePorCorreo = async (comprobante: HistoricComprobante, correoDirecto?: string) => {
+    const dest = (correoDirecto || buyerEmail || '').trim()
+      || (window.prompt(`¿A qué correo envío el ${comprobante.tipo === 'factura' ? 'comprobante' : comprobante.tipo} a ${comprobante.nombreReceptor}?`, '') || '').trim();
+    if (!dest || !dest.includes('@')) {
+      if (dest !== undefined) toast.error('Correo inválido. Escribe un email válido para enviar.');
+      return;
+    }
+    const apiKey = systemSettings?.resendApiKey;
+    if (!apiKey) {
+      toast.error('Falta la API key de Resend. Configúrala en Ajustes → Canales de envío (Resend).');
+      return;
+    }
+    const { emisorOverride, buyerOverride } = getRidePayloads(comprobante);
+    toast.info('Generando RIDE y enviando correo…');
+    try {
+      const res = await enviarFacturaPorCorreo({
+        to: dest,
+        nombreReceptor: comprobante.nombreReceptor,
+        tipo: comprobante.tipo,
+        secuencial: comprobante.secuencial,
+        claveAcceso: comprobante.claveAcceso,
+        total: comprobante.total,
+        fechaEmision: comprobante.fechaEmision,
+        xml: comprobante.xml,
+        emisor: emisorOverride,
+        buyer: buyerOverride,
+        apiKey,
+        from: systemSettings?.resendSenderEmail
+          ? `${systemSettings?.resendSenderName || 'SC TRIBUTARIO'} <${systemSettings.resendSenderEmail}>`
+          : undefined,
+      });
+      if (res.ok) {
+        toast.success(`Correo enviado a ${dest}${res.adjuntos?.length ? ` (adjuntos: ${res.adjuntos.join(', ')})` : ''}.`);
+      } else {
+        toast.error(`No se pudo enviar: ${res.error || 'error desconocido'}`);
+      }
+    } catch (err: any) {
+      console.error('Error enviando comprobante por correo:', err);
+      toast.error(`Error al enviar: ${err?.message || 'desconocido'}`);
+    }
   };
 
   const copyToClipboard = (text: string, subject: string) => {
@@ -4677,6 +4725,28 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
                   </a>
                   <button
                     onClick={() => {
+                      const currentComp: HistoricComprobante = {
+                        id: Date.now().toString(),
+                        tipo: docType,
+                        secuencial: generatedAccessKey ? generatedAccessKey.substring(30, 39) : '000000001',
+                        claveAcceso: generatedAccessKey,
+                        rucReceptor: buyerRuc,
+                        nombreReceptor: buyerName,
+                        fechaEmision: generatedAccessKey ? `${generatedAccessKey.substring(4, 8)}-${generatedAccessKey.substring(2, 4)}-${generatedAccessKey.substring(0, 2)}` : new Date().toISOString().split('T')[0],
+                        total: docType === 'factura' ? invoiceTotals.total : withholdingTotal,
+                        estado: 'Autorizado',
+                        xml: generatedXml,
+                        ambiente
+                      };
+                      void enviarComprobantePorCorreo(currentComp);
+                    }}
+                    className="col-span-3 flex items-center justify-center gap-1.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-white/10 dark:hover:bg-white/15 text-white rounded-xl text-[10px] font-black uppercase tracking-wider font-premium transition-all active:scale-[0.98]"
+                  >
+                    <Mail size={11} />
+                    Enviar por correo (Resend)
+                  </button>
+                  <button
+                    onClick={() => {
                       setSelectedClient('');
                       setBuyerName('');
                       setBuyerRuc('');
@@ -4932,6 +5002,14 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
                           >
                             <Download size={11} />
                             <span>Descargar PDF</span>
+                          </button>
+                          <button
+                            onClick={() => void enviarComprobantePorCorreo(row)}
+                            className="px-2 py-1 bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-300 rounded-lg transition-colors flex items-center gap-1 text-[10px] font-bold"
+                            title="Enviar por correo (Resend) con RIDE y XML adjuntos"
+                          >
+                            <Mail size={11} />
+                            <span>Enviar correo</span>
                           </button>
                           <button
                             onClick={() => copyToClipboard(row.claveAcceso, 'Clave de Acceso')}

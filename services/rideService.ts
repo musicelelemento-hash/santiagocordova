@@ -1017,6 +1017,62 @@ export async function downloadRidePdf(
 }
 
 /**
+ * 22-dic-2026 · Genera el RIDE en PDF y devuelve su **base64** (sin data:),
+ * para adjuntarlo a un correo (Resend). Mismo render que downloadRidePdf.
+ */
+export async function generateRidePdfBase64(
+    comprobante: RideComprobanteData,
+    emisorOverride?: RideEmisorData,
+    buyerOverride?: RideBuyerData
+): Promise<{ base64: string; filename: string }> {
+    const { cardContentHtml, cssStyles, filename } = generateRideParts(comprobante, emisorOverride, buyerOverride);
+    const overlay = document.createElement('div');
+    overlay.style.position = 'fixed';
+    overlay.style.inset = '0';
+    overlay.style.zIndex = '999999';
+    overlay.style.backgroundColor = '#ffffff';
+    overlay.style.display = 'flex';
+    overlay.style.flexDirection = 'column';
+    overlay.style.alignItems = 'center';
+    overlay.style.justifyContent = 'center';
+    overlay.style.padding = '16px';
+
+    const container = document.createElement('div');
+    container.style.backgroundColor = '#ffffff';
+    container.style.padding = '16px';
+    container.style.width = '794px';
+    container.style.maxWidth = '95vw';
+    container.innerHTML = `<style>${cssStyles}</style>${cardContentHtml}`;
+    overlay.appendChild(container);
+    document.body.appendChild(overlay);
+
+    const opt = {
+        margin: 5,
+        filename,
+        image: { type: 'jpeg' as const, quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
+    };
+
+    return new Promise((resolve, reject) => {
+        setTimeout(async () => {
+            try {
+                if (typeof html2pdf === 'undefined') throw new Error('html2pdf no disponible');
+                // outputPdf('datauristring') → 'data:application/pdf;...;base64,XXXX'
+                const dataUri: string = await (html2pdf as any)().set(opt).from(container).outputPdf('datauristring');
+                const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+                resolve({ base64, filename: filename.endsWith('.pdf') ? filename : `${filename}.pdf` });
+            } catch (err) {
+                console.error('[rideService] Error generando PDF base64:', err);
+                reject(err);
+            } finally {
+                if (document.body.contains(overlay)) document.body.removeChild(overlay);
+            }
+        }, 350);
+    });
+}
+
+/**
  * Abre el RIDE en una ventana emergente listo para visualizar o imprimir de forma directa
  */
 export async function openRidePdfDirect(

@@ -1,5 +1,11 @@
 import { Client, BillingPlan, MonthlyInvoicingRecord } from '../types';
 
+export interface ResendAttachment {
+    filename: string;
+    /** contenido en base64 (sin el prefijo data:) */
+    content: string;
+}
+
 export interface SendResendEmailOptions {
     to: string | string[];
     subject: string;
@@ -7,6 +13,8 @@ export interface SendResendEmailOptions {
     apiKey?: string;
     from?: string;
     replyTo?: string;
+    /** 22-dic-2026 · adjuntos (p. ej. el RIDE/PDF y el XML de la factura). */
+    attachments?: ResendAttachment[];
 }
 
 export interface SendEmailResult {
@@ -20,7 +28,7 @@ export interface SendEmailResult {
  * Servicio de envío de correos ejecutivos mediante la API de Resend
  */
 export async function sendResendEmail(options: SendResendEmailOptions): Promise<SendEmailResult> {
-    const { to, subject, html, apiKey, from, replyTo } = options;
+    const { to, subject, html, apiKey, from, replyTo, attachments } = options;
 
     if (!apiKey || apiKey.trim() === '') {
         return {
@@ -55,7 +63,8 @@ export async function sendResendEmail(options: SendResendEmailOptions): Promise<
                 to: validRecipients,
                 subject,
                 html,
-                reply_to: replyTo || 'santiagocordova@gmail.com'
+                reply_to: replyTo || 'santiagocordova@gmail.com',
+                ...(attachments && attachments.length > 0 ? { attachments } : {})
             })
         });
 
