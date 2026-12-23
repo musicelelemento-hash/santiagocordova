@@ -13,6 +13,7 @@ import { atsDesdeCompras, descargarAts } from '../../utils/atsXml';
 import { SupplierCatalogService } from '../../services/supplierCatalogService';
 import { entrarAlSriSinDeclarar, subirAnexoIceAlSri } from '../../services/extensionBridge';
 import { arePeriodsEqual, getClientCompliance, getObligationsForPeriod, isPeriodBeforeClientStart, estadoAlCobrar, estadoDelMes } from '../../services/complianceEngine';
+import { refrescarAvisosNotificados } from '../../services/avisosNotificados';
 export { arePeriodsEqual };
 import { useToast } from '../../context/ToastContext';
 import { openClientInNewWindow } from '../../utils/windowManager';
@@ -226,6 +227,15 @@ export const TaxComplianceMatrix: React.FC<TaxComplianceMatrixProps> = ({
         };
         window.addEventListener('resize', handleResize);
         return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
+    // 23-dic-2026 · «Avisado» = `notifications`. Se carga una vez y se relee
+    // cuando se abre la matriz (estadoDelMes lo consulta en memoria).
+    const [avisosVersion, setAvisosVersion] = React.useState(0);
+    React.useEffect(() => {
+        let vivo = true;
+        void refrescarAvisosNotificados().then(() => { if (vivo) setAvisosVersion(v => v + 1); });
+        return () => { vivo = false; };
     }, []);
 
     const handleToggleDensity = (mode: 'compact' | 'detailed') => {

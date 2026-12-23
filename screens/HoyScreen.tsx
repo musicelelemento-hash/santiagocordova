@@ -4,6 +4,7 @@ import { AlertTriangle, CalendarClock, Wallet, Check, Plus, Clock, LayoutGrid, U
 import { useAppStore } from '../store/useAppStore';
 import { Screen, Task, TaskStatus } from '../types';
 import { getClientsOverdue, getClientsExpiringInDays, getClientDebtSummary, resumenEstadosMes } from '../services/complianceEngine';
+import { refrescarAvisosNotificados } from '../services/avisosNotificados';
 import { isCourtesyClient } from '../services/clientService';
 import { venceEn, diasHastaViernes, textoCuando, estaVencido, ordenarAbiertos, partesEc } from '../services/pendientes';
 import { db } from '../services/db';
@@ -73,7 +74,14 @@ export const HoyScreen: React.FC<{ navigate: (s: Screen, o?: any) => void }> = (
     }, [clients, serviceFees]);
 
     // 20-dic-2026 · Estado del mes con la fuente ÚNICA (estadoDelMes)
-    const estadosMes = useMemo(() => resumenEstadosMes(clients), [clients]);
+    // 23-dic-2026 · «Avisado» ahora sale de `notifications`: se refresca al montar
+    const [avisosVersion, setAvisosVersion] = useState(0);
+    useEffect(() => {
+        let vivo = true;
+        void refrescarAvisosNotificados().then(() => { if (vivo) setAvisosVersion(v => v + 1); });
+        return () => { vivo = false; };
+    }, []);
+    const estadosMes = useMemo(() => resumenEstadosMes(clients), [clients, avisosVersion]);
 
     // Sin clientes todavía = la nube no respondió (en un navegador nuevo tarda ~30 s).
     // Mejor «cargando» que un 0 que parece «todo al día».

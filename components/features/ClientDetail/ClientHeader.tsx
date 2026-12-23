@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ArrowLeft, User, ShieldCheck, AlertTriangle, Clock, Copy, Check, Activity, Share2, ExternalLink, MessageCircle, Edit, Save, Smartphone, X, Trash2, FileText, CalendarDays, BadgePercent, FileX, Key, Tag, Edit2, Zap, CheckCircle2 } from 'lucide-react';
 import { Client, DeclarationStatus, TaxRegime } from '../../../types';
 import { safeFormat, getDaysUntilDue, isSriPasswordUpdated, formatPeriodForDisplay } from '../../../services/sri';
@@ -10,6 +10,7 @@ import { openClientInNewWindow } from '../../../utils/windowManager';
 import { estadoDelMes, ESTADO_MES_INFO } from '../../../services/complianceEngine';
 import { getPeriod } from '../../../services/sri';
 import { avisoPopularSupera20k, cambioAMensual } from '../../../utils/regimenes';
+import { refrescarAvisosNotificados } from '../../../services/avisosNotificados';
 
 interface ClientHeaderProps {
     client: Client;
@@ -124,6 +125,14 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
     const currentAlias = client.taxProfile?.alias || client.tradeName || '';
     const [aliasInput, setAliasInput] = useState(currentAlias);
 
+    // 23-dic-2026 · «Avisado» sale de `notifications` (fuente única). Refresca al montar
+    const [avisosVersion, setAvisosVersion] = useState(0);
+    useEffect(() => {
+        let vivo = true;
+        void refrescarAvisosNotificados().then(() => { if (vivo) setAvisosVersion(v => v + 1); });
+        return () => { vivo = false; };
+    }, []);
+
     // 20-dic-2026 · Estado del mes (fuente única): pendiente → declarado → con PDF → avisado → pagado.
     const estadoMes = (() => {
         try {
@@ -131,6 +140,7 @@ export const ClientHeader: React.FC<ClientHeaderProps> = ({
             return { info: ESTADO_MES_INFO[estadoDelMes(client, per).estado], periodo: per };
         } catch { return null; }
     })();
+    void avisosVersion; // fuerza recomputar estadoMes cuando llegan los avisos
 
     const handleSaveAlias = async () => {
         try {

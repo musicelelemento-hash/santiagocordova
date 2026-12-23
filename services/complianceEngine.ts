@@ -3,6 +3,7 @@ import { clienteRequiereAts, getPeriod, getDueDateForPeriod, getNinthDigit, getD
 import { SRI_DUE_DATES } from '../constants';
 import { subMonths, format, getYear } from 'date-fns';
 import { isCourtesyClient } from './clientService';
+import { estaAvisadoEnNotificaciones } from './avisosNotificados';
 
 // Normaliza el formato semestral alternativo histórico (2026-2S -> 2026-S2)
 // para que todo el motor trate ambos formatos por igual.
@@ -941,7 +942,11 @@ export const estadoDelMes = (
 
     const declarado = isDeclared(decl);
     const conPdf = !!(decl?.proof_file && (decl.proof_file.url || (typeof decl.proof_file.content === 'string' && decl.proof_file.content.length > 0)));
-    const avisado = !!(decl?.isNotifiedWhatsApp || decl?.notifiedWhatsAppAt);
+    // 23-dic-2026 · «Notificado»: fuente única = `notifications` (avisos que de
+    // verdad salieron). Si la tabla aún no está cargada (o no hay Internet), se
+    // cae a la marca antigua `isNotifiedWhatsApp` para no romper nada.
+    const avisado = estaAvisadoEnNotificaciones(String((client as any).ruc || ''), p)
+        || !!(decl?.isNotifiedWhatsApp || decl?.notifiedWhatsAppAt);
     // Cobrar es aparte; el estado «pagado» aquí es el honorario (is_paid/status Pagada/cortesía)
     const pagado = isPaid(decl, client) && !(opciones?.esCredito && false);
 

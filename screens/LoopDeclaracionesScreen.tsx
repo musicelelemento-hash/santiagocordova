@@ -8,6 +8,7 @@ import {
 import type { Client, Screen } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { useToast } from '../context/ToastContext';
+import { refrescarAvisosNotificados, estaAvisadoEnNotificaciones } from '../services/avisosNotificados';
 import { Modal } from '../components/ui/Modal';
 import { DeclarationDossier } from '../components/features/DeclarationDossier';
 import { BucleRemotoCard } from '../components/features/BucleRemotoCard';
@@ -252,6 +253,14 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
   const [seleccionRuc, setSeleccionRuc] = useState<string | null>(null);
   const [dossierMovil, setDossierMovil] = useState(false);
 
+  // 23-dic-2026 · «Avisado» = `notifications`. Se refresca al montar.
+  const [avisosVersion, setAvisosVersion] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    void refrescarAvisosNotificados().then(() => { if (vivo) setAvisosVersion(v => v + 1); });
+    return () => { vivo = false; };
+  }, []);
+
   useEffect(() => { localStorage.setItem('sc_loop_modo', modo); }, [modo]);
 
   // ── Corrida en curso ──
@@ -401,9 +410,11 @@ export const LoopDeclaracionesScreen: React.FC<LoopDeclaracionesScreenProps> = (
         const tipo = String((d as unknown as { type?: string }).type || 'IVA').toUpperCase();
         return p === periodo && tipo === 'IVA';
       });
-      return !decl || !decl.isNotifiedWhatsApp;
+      // 23-dic-2026 · «Avisado» = `notifications` (fuente única) o la marca antigua
+      const ruc = String((item.cliente as any).ruc || '');
+      return !(estaAvisadoEnNotificaciones(ruc, periodo) || decl?.isNotifiedWhatsApp);
     }).length;
-  }, [resumen.declarados, periodo]);
+  }, [resumen.declarados, periodo, avisosVersion]);
 
   // ── Cronómetro ──
   useEffect(() => {
