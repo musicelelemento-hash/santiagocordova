@@ -2229,15 +2229,15 @@ Saludos cordiales, SC Tributario`;
                     <div className="flex items-center gap-2">
                         <span className="px-3 py-1 rounded-full bg-[#00A896]/15 text-[#00A896] text-[9px] font-bold uppercase tracking-widest border border-[#00A896]/30 shadow-[0_0_8px_rgba(0,168,150,0.3)] flex items-center gap-1.5 font-mono">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#00A896] animate-pulse"></span>
-                            Financial Grid Alpha • Santiago Cordova Protocol
+                            SC TRIBUTARIO · COBRANZAS
                         </span>
                     </div>
                     <h2 className="text-3xl sm:text-4xl font-black text-white leading-tight tracking-tight font-display">
-                        Financial <span className="text-[#00A896]">Command</span>
+                        Cobranzas
                     </h2>
                     <div className="flex items-center gap-2 text-slate-400 text-xs font-medium uppercase tracking-wider font-mono">
                         <LucideIcons.ShieldCheck size={14} className="text-[#00A896]" />
-                        <span>Gestión de Cobranzas y Cuentas por Cobrar de Alto Nivel</span>
+                        <span>Quién me debe, cuánto y de qué período</span>
                     </div>
                 </div>
 
@@ -2249,10 +2249,10 @@ Saludos cordiales, SC Tributario`;
                             setIsAdelantoModalOpen(true);
                         }}
                         className="max-sm:hidden flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-emerald-500/20 active:scale-95 border border-white/10 cursor-pointer w-full sm:w-auto"
-                        title="Registrar un pago por adelantado mensual, semestral o anual para un cliente"
+                        title="Registrar un pago: prepagar períodos (mensual/semestral/anual) o dejar saldo a favor de un cliente"
                     >
                         <LucideIcons.Sparkles size={14} className="text-amber-300" />
-                        <span>➕ REGISTRAR ADELANTO</span>
+                        <span>➕ REGISTRAR PAGO</span>
                     </button>
 
                     <button 
@@ -2307,7 +2307,7 @@ Saludos cordiales, SC Tributario`;
                       }}
                       className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 hover:bg-emerald-500/10"
                     >
-                      ➕ Registrar adelanto
+                      ➕ Registrar pago
                     </button>
                     <button
                       type="button"
@@ -2396,7 +2396,7 @@ Saludos cordiales, SC Tributario`;
                             <LucideIcons.AlertTriangle size={20} />
                         </div>
                         <div>
-                            <p className="text-[10px] font-bold text-rose-500 dark:text-rose-400 uppercase tracking-widest">Por Recaudar</p>
+                            <p className="text-[10px] font-bold text-rose-500 dark:text-rose-400 uppercase tracking-widest">Por cobrar</p>
                             <p className="text-2xl font-black text-rose-500 dark:text-rose-400 font-mono tracking-tight">
                                 ${financialData.receivable.reduce((s, i) => s + i.amount, 0).toFixed(2)}
                             </p>
@@ -2413,7 +2413,7 @@ Saludos cordiales, SC Tributario`;
                             <LucideIcons.CheckCircle size={20} />
                         </div>
                         <div>
-                            <p className="text-[10px] font-bold text-[#00A896] uppercase tracking-widest">Efectivo Cobrado</p>
+                            <p className="text-[10px] font-bold text-[#00A896] uppercase tracking-widest">Cobrado</p>
                             <p className="text-2xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
                                 ${financialData.collected.reduce((s, i) => s + i.amount, 0).toFixed(2)}
                             </p>
@@ -2449,14 +2449,15 @@ Saludos cordiales, SC Tributario`;
             <div className="p-2 sm:p-3 rounded-2xl sm:rounded-[2.5rem] bg-white dark:bg-[#051424]/90 border border-slate-200 dark:border-white/10 shadow-xl backdrop-blur-2xl flex flex-col lg:flex-row gap-3 items-center font-mono">
                 <div className="flex p-1 bg-slate-100 dark:bg-[#0b1326] rounded-2xl w-full lg:w-auto overflow-x-auto no-scrollbar border border-slate-200 dark:border-white/10">
                     {[
-                        { id: 'receivable', label: 'Pendientes', icon: LucideIcons.AlertTriangle, color: 'text-rose-500 dark:text-rose-400' },
-                        { id: 'projected', label: 'Proyectado', icon: LucideIcons.Timer, color: 'text-amber-500 dark:text-amber-400' },
-                        { id: 'collected', label: 'Efectivo', icon: LucideIcons.CheckCircle, color: 'text-[#00A896]' },
-                        { id: 'advances', label: 'Adelantos', icon: LucideIcons.Zap, color: 'text-amber-400' }
+                        { id: 'receivable', label: 'Por cobrar', icon: LucideIcons.AlertTriangle, color: 'text-rose-500 dark:text-rose-400', title: 'Deudas y honorarios por cobrar (períodos ya vencidos o pendientes)' },
+                        { id: 'projected', label: 'Por declarar', icon: LucideIcons.Timer, color: 'text-amber-500 dark:text-amber-400', title: 'Lo que se va a cobrar cuando declare (períodos futuros / por vencer)' },
+                        { id: 'collected', label: 'Cobrado', icon: LucideIcons.CheckCircle, color: 'text-[#00A896]', title: 'Pagos y honorarios ya cobrados' },
+                        { id: 'advances', label: 'Adelantos', icon: LucideIcons.Zap, color: 'text-amber-400', title: 'Pagos adelantados y saldos a favor' }
                     ].map(tab => (
                         <button 
                             key={tab.id} 
                             onClick={() => setActiveTab(tab.id as any)} 
+                            title={tab.title}
                             className={`flex flex-1 lg:flex-none items-center justify-center gap-2 px-5 py-3 rounded-xl text-xs font-bold uppercase tracking-wider transition-all duration-300 shrink-0 cursor-pointer
                                 ${activeTab === tab.id 
                                     ? 'bg-white dark:bg-white/15 text-slate-900 dark:text-white shadow-md border border-slate-200 dark:border-white/20' 
@@ -3952,7 +3953,7 @@ Saludos cordiales, SC Tributario`;
             </Modal>
 
             {/* MODAL 0: REGISTRAR ADELANTO / PREPAGO INTELIGENTE */}
-            <Modal isOpen={isAdelantoModalOpen} onClose={() => setIsAdelantoModalOpen(false)} title="Registrar Adelanto / Prepago de Honorarios">
+            <Modal isOpen={isAdelantoModalOpen} onClose={() => setIsAdelantoModalOpen(false)} title="Registrar Pago de Honorarios (Adelanto / Prepago)">
                 <div className="p-4 sm:p-6 space-y-6 font-mono text-slate-900 dark:text-white max-h-[80vh] overflow-y-auto no-scrollbar">
                     {/* Paso 1: Seleccionar Cliente si no está preseleccionado */}
                     <div className="space-y-2">
