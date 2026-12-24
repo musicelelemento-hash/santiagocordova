@@ -3195,7 +3195,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
             }`}
           >
             <Home size={14} className={activeTab === 'dashboard' ? 'text-brand-teal' : ''} />
-            <span>Escritorio SRI</span>
+            <span>Inicio</span>
           </button>
 
           <button
@@ -3208,7 +3208,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
             }`}
           >
             <Zap size={14} className={['factura', 'retencion', 'nota_credito', 'nota_debito', 'guia', 'liquidacion'].includes(activeTab) ? 'text-brand-teal' : ''} />
-            <span>Emisor Electrónico</span>
+            <span>Emitir</span>
           </button>
 
           <button
@@ -3221,7 +3221,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
             }`}
           >
             <Database size={14} className={activeTab === 'historial' ? 'text-brand-teal' : ''} />
-            <span>Bóveda Histórica</span>
+            <span>Historial</span>
           </button>
 
           <button
@@ -3234,7 +3234,7 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
             }`}
           >
             <Settings size={14} className={['firma', 'configuracion', 'validador'].includes(activeTab) ? 'text-brand-teal' : ''} />
-            <span>Firma & Config</span>
+            <span>Configuración</span>
           </button>
         </div>
 
@@ -3246,7 +3246,9 @@ export const FacturacionSriScreen: React.FC<FacturacionSriScreenProps> = ({
               { id: 'retencion', label: 'Comprobante de Retención', icon: ShieldCheck },
               { id: 'nota_credito', label: 'Nota de Crédito', icon: FileMinus },
               { id: 'nota_debito', label: 'Nota de Débito', icon: FilePlus },
-              { id: 'guia', label: 'Guía de Remisión', icon: Truck }
+              { id: 'guia', label: 'Guía de Remisión', icon: Truck },
+              // 24-dic-2026 · Existía el render de «Liquidación de Compra» pero NO había botón para llegar.
+              { id: 'liquidacion', label: 'Liquidación de Compra', icon: FileSpreadsheet }
             ].map(sub => {
               const IconComp = sub.icon;
               const isActive = activeTab === sub.id;
