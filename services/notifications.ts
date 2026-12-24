@@ -9,6 +9,7 @@
 
 import { supabase } from './supabase';
 import type { Client } from '../types/client';
+import { cargarPlantilla, aplicarPlaceholders } from './plantillasWhatsApp';
 
 export type CanalNotificacion = 'email' | 'whatsapp' | 'nota';
 export type TipoNotificacion = 'declaracion' | 'recordatorio' | 'pago' | 'cobro' | 'anulacion' | 'bienvenida' | 'libre';
@@ -111,6 +112,30 @@ export function plantilla(
         default:
             return { asunto: '', cuerpo: '' };
     }
+}
+
+/**
+ * 23-dic-2026 · Cuerpo del aviso de declaración armado con la **plantilla A
+ * editable** (WhatsApp → Ajustes → «Mensaje al enviar el comprobante»), la
+ * misma que lee el bot. Así el texto que se guarda en la notificación y el que
+ * sale por WhatsApp son el mismo; un solo lugar para editarlo.
+ */
+export async function cuerpoDeclaracionEditable(
+    client: Pick<Client, 'name'>,
+    periodo: string,
+    obligaciones?: string[] | string,
+): Promise<string> {
+    const plantillaA = await cargarPlantilla('declaracion');
+    const nombre = client?.name || '';
+    const obls = Array.isArray(obligaciones)
+        ? obligaciones.join(', ')
+        : String(obligaciones || '');
+    return aplicarPlaceholders(plantillaA, {
+        nombre,
+        periodo: nombrePeriodo(periodo),
+        obligaciones: obls,
+        honorarios: '',
+    }).trim();
 }
 
 export async function listarNotificaciones(limite = 100): Promise<Notificacion[]> {

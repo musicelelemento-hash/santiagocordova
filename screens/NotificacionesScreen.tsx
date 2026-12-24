@@ -25,6 +25,7 @@ import {
   esPorAprobar,
   esProgramadaPorEnviar,
   estadoColor,
+  cuerpoDeclaracionEditable,
   honorariosDeCliente,
   listarNotificaciones,
   nombrePeriodo,
@@ -491,8 +492,10 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
     }
     setBusyId(`encolar-${canal}`);
     try {
-      const filas = objetivos.map(({ client, pdf }) => {
-        const { asunto, cuerpo } = plantilla('declaracion', client, periodoSeleccionado, honorariosDeCliente(client));
+      // 23-dic-2026 · cuerpo con la PLANTILLA A editable (un solo lugar)
+      const filas = await Promise.all(objetivos.map(async ({ client, pdf }) => {
+        const { asunto } = plantilla('declaracion', client, periodoSeleccionado, honorariosDeCliente(client));
+        const cuerpo = await cuerpoDeclaracionEditable(client, periodoSeleccionado);
         return {
           ruc: client.ruc,
           cliente_nombre: client.name || '',
@@ -509,7 +512,7 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
             pdfUrl: /^https?:\/\//i.test(pdf) ? pdf : null,
           } as Record<string, unknown>,
         };
-      });
+      }));
       const creadas = await crearNotificaciones(filas);
       await cargarNotificaciones(true);
       avisar(
@@ -594,7 +597,8 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
         avisar(`No se pudo guardar el teléfono: ${resultado.error || ''}`);
         return;
       }
-      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo, honorariosDeCliente(fila.client));
+      const { asunto } = plantilla('declaracion', fila.client, fila.periodo, honorariosDeCliente(fila.client));
+      const cuerpo = await cuerpoDeclaracionEditable(fila.client, fila.periodo);
       await crearNotificaciones([
         {
           ruc,
@@ -679,12 +683,13 @@ export const NotificacionesScreen: React.FC<NotificacionesScreenProps> = ({ navi
           continue;
         }
         guardados++;
-        const { asunto, cuerpo } = plantilla(
+        const { asunto } = plantilla(
           'declaracion',
           fila.client,
           fila.periodo,
           honorariosDeCliente(fila.client),
         );
+        const cuerpo = await cuerpoDeclaracionEditable(fila.client, fila.periodo);
         await crearNotificaciones([
           {
             ruc: fila.client.ruc,

@@ -19,8 +19,15 @@ import {
 import { supabase } from '../services/supabase';
 import { NotificacionesScreen } from './NotificacionesScreen';
 import {
+  PLANTILLA_DECLARACION_DEFAULT,
+  PLANTILLA_ADICIONAL_DEFAULT as PLANTILLA_ADICIONAL_DEFAULT_IMPORT,
+  cargarPlantillasEditables,
+  guardarPlantilla as guardarPlantillaCentral,
+} from '../services/plantillasWhatsApp';
+import {
   actualizarEstado,
   crearNotificaciones,
+  cuerpoDeclaracionEditable,
   honorariosDeCliente,
   Notificacion,
   plantilla,
@@ -45,15 +52,10 @@ interface WhatsAppBotConfig {
 }
 
 const CONFIG_DOC_ID = 'whatsapp_bot_config';
-const PLANTILLA_DOC_ID = 'whatsapp_plantilla_declaracion';
 const DATOS_PAGO_DOC_ID = 'whatsapp_datos_pago';
 const CONTACTOS_DOC_ID = 'whatsapp_contactos';
 const RESPUESTA_PAGO_DOC_ID = 'whatsapp_respuesta_pago';
 const GRUPOS_PAGO_DOC_ID = 'grupos_pago';
-const PLANTILLA_ADICIONAL_DOC_ID = 'whatsapp_plantilla_adicional';
-
-const PLANTILLA_ADICIONAL_DEFAULT =
-  'Buen día {nombre}, te paso también los comprobantes de {obligaciones} del período {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
 
 interface GrupoPago {
   id: string;
@@ -66,9 +68,9 @@ interface GrupoPago {
 /** Respuesta por defecto cuando el cliente avisa que pagó (editable). */
 const RESPUESTA_PAGO_DEFAULT = 'Muy amable, estimado. ¡Gracias!';
 
-/** Mensaje por defecto: corto, el que le gusta a Santiago. */
-const PLANTILLA_DEFAULT =
-  'Buen día {nombre}, adjunto el comprobante de la declaración de {periodo}.\n\nCualquier consulta me avisás.\n\nSaludos cordiales, SC Tributario';
+/** Mensaje por defecto: corto (ahora vive en services/plantillasWhatsApp.ts). */
+const PLANTILLA_DEFAULT = PLANTILLA_DECLARACION_DEFAULT;
+const PLANTILLA_ADICIONAL_DEFAULT = PLANTILLA_ADICIONAL_DEFAULT_IMPORT;
 
 const DATOS_PAGO_DEFAULT = [
   'Banco Pichincha · Cuenta de Ahorros',
@@ -369,11 +371,6 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           .limit(200),
       ]);
 
-      const { data: plantillaDoc } = await supabase
-        .from('files')
-        .select('content')
-        .eq('id', PLANTILLA_DOC_ID)
-        .maybeSingle();
       const { data: datosPagoDoc } = await supabase
         .from('files')
         .select('content')
@@ -392,30 +389,11 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
           return '';
         }
       };
-      setPlantillaCuerpo(leerDoc(plantillaDoc?.content) || PLANTILLA_DEFAULT);
+      // 23-dic-2026 · plantillas A y B desde el módulo central (un solo lugar)
+      const pl = await cargarPlantillasEditables();
+      setPlantillaCuerpo(pl.declaracion || PLANTILLA_DEFAULT);
+      setPlantillaAdicional(pl.adicional || PLANTILLA_ADICIONAL_DEFAULT);
       setDatosPago(leerDoc(datosPagoDoc?.content) || DATOS_PAGO_DEFAULT);
-
-      const { data: plantillaAdicionalDoc } = await supabase
-        .from('files')
-        .select('content')
-        .eq('id', PLANTILLA_ADICIONAL_DOC_ID)
-        .maybeSingle();
-      if (plantillaAdicionalDoc?.content) {
-        try {
-          const parsed =
-            typeof plantillaAdicionalDoc.content === 'string'
-              ? JSON.parse(plantillaAdicionalDoc.content)
-              : plantillaAdicionalDoc.content;
-          const t = String(
-            (parsed as { cuerpo?: string; texto?: string })?.cuerpo ??
-              (parsed as { texto?: string })?.texto ??
-              '',
-          ).trim();
-          if (t) setPlantillaAdicional(t);
-        } catch {
-          /* default */
-        }
-      }
 
       const { data: respuestaPagoDoc } = await supabase
         .from('files')
@@ -571,11 +549,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     setGuardandoPlantilla(true);
     try {
       const cuerpo = plantillaCuerpo.trim() || PLANTILLA_DEFAULT;
-      await supabase.from('files').upsert({
-        id: PLANTILLA_DOC_ID,
-        content: JSON.stringify({ cuerpo, actualizadoEn: new Date().toISOString() }),
-        updated_at: new Date().toISOString(),
-      });
+      // 23-dic-2026 · un solo lugar: services/plantillasWhatsApp.ts (mismo doc que lee el bot)
+      await guardarPlantillaCentral('declaracion', cuerpo);
       setFeedback('Plantilla del mensaje guardada.');
       setTimeout(() => setFeedback(null), 2500);
     } finally {
@@ -587,11 +562,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     setGuardandoPlantilla(true);
     try {
       const cuerpo = plantillaAdicional.trim() || PLANTILLA_ADICIONAL_DEFAULT;
-      await supabase.from('files').upsert({
-        id: PLANTILLA_ADICIONAL_DOC_ID,
-        content: JSON.stringify({ cuerpo, actualizadoEn: new Date().toISOString() }),
-        updated_at: new Date().toISOString(),
-      });
+      await guardarPlantillaCentral('adicional', cuerpo);
       setFeedback('Plantilla de comprobantes adicionales guardada.');
       setTimeout(() => setFeedback(null), 2500);
     } finally {
@@ -833,8 +804,10 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     }
     setEncolandoTodos(true);
     try {
-      const filas = pendientes.map((f) => {
-        const { asunto, cuerpo } = plantilla('declaracion', f.client, f.periodo);
+      // 23-dic-2026 · el cuerpo del aviso sale de la PLANTILLA A editable (un solo lugar)
+      const filas = await Promise.all(pendientes.map(async (f) => {
+        const { asunto } = plantilla('declaracion', f.client, f.periodo);
+        const cuerpo = await cuerpoDeclaracionEditable(f.client, f.periodo, f.obligaciones);
         return {
           ruc: f.ruc,
           cliente_nombre: f.nombre,
@@ -852,7 +825,7 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
             tipoDeclaracion: f.obligaciones.join(','),
           },
         };
-      });
+      }));
       await crearNotificaciones(filas);
       setFeedback(
         `${filas.length} aviso(s) encolados. El bot los envía 1 por 1 (18 s entre clientes).`,
@@ -882,7 +855,8 @@ export const WhatsAppScreen: React.FC<WhatsAppScreenProps> = ({ navigate, client
     if (!fila.tel) return;
     setBusyId(fila.ruc);
     try {
-      const { asunto, cuerpo } = plantilla('declaracion', fila.client, fila.periodo);
+      const { asunto } = plantilla('declaracion', fila.client, fila.periodo);
+      const cuerpo = await cuerpoDeclaracionEditable(fila.client, fila.periodo, fila.obligaciones);
       await crearNotificaciones([
         {
           ruc: fila.ruc,
